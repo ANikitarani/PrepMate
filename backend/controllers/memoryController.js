@@ -9,6 +9,7 @@ import asyncHandler from '../utils/asyncHandler.js'
 import pick from '../utils/pick.js'
 import { requireDemoUser, sendData } from '../services/resourceService.js'
 import { clearAgentMemory, updateAgentMemory, userEditableMemoryFields } from '../services/memoryService.js'
+import { recordAgentAction, recordSafetyEvent } from '../services/safetyService.js'
 
 const searchFields = ['learningGoal', 'currentSkillLevel', 'strongTopics', 'weakTopics', 'preferredLearningStyle', 'completedTopics', 'learningPreferences', 'previousFeedback', 'previousRecommendations', 'observations']
 
@@ -78,9 +79,13 @@ export const searchMemory = asyncHandler(async (req, res) => {
 
 export const deleteMemory = asyncHandler(async (req, res) => {
   const user = await requireDemoUser(req.params.userId, req.demoUserId)
-  if (req.body.confirmation !== 'CLEAR_AGENT_MEMORY') throw new ApiError(400, 'Confirm with CLEAR_AGENT_MEMORY to clear this profile memory.')
+  if (req.body?.confirmation !== 'CLEAR_AGENT_MEMORY') {
+    await recordSafetyEvent({ userId: req.demoUserId, eventType: 'confirmation_required', description: 'Clearing long-term memory requires explicit server-checked confirmation.' })
+    throw new ApiError(400, 'Confirm with CLEAR_AGENT_MEMORY to clear this profile memory.')
+  }
   const result = await clearAgentMemory(req.params.userId)
   user.learningGoal = ''
   await user.save()
+  await recordAgentAction({ userId: req.demoUserId, action: 'clearAgentMemory', toolName: 'clearAgentMemory', inputSummary: 'Explicit confirmation supplied.', decisionSummary: 'User confirmed clearing long-term learning memory.', resultSummary: 'Long-term memory cleared; session history remains.', status: 'completed' })
   return sendData(res, result)
 })

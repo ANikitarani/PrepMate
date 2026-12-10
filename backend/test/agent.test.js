@@ -4,6 +4,8 @@ import { parseStructuredResponse } from '../services/agent/llmService.js'
 import { chooseNextTask, toolDefinitions, validateToolInput } from '../services/agent/toolRegistry.js'
 import { __agentTesting } from '../services/agent/agentOrchestrator.js'
 import { scrubMemoryValue } from '../services/memoryService.js'
+import { analyzeFeedback } from '../services/feedbackService.js'
+import { redactAuditText } from '../services/safetyService.js'
 
 test('parses Ollama structured output and rejects malformed data', () => {
   assert.deepEqual(parseStructuredResponse('```json\n{"assistantMessage":"Ready","toolCalls":[]}\n```'), { assistantMessage: 'Ready', toolCalls: [] })
@@ -50,8 +52,40 @@ test('next-task ranking favors weak topics, avoids completed topics, and respect
   assert.equal(chooseNextTask(tasks, { weakTopics: ['OOP'], maxMinutes: 10 }).task, null)
 })
 
+test('feedback analysis detects repeated difficult topics and explanation preference', () => {
+  const analysis = analyzeFeedback([
+    { rating: 2, usefulness: 2, difficultTopics: ['OOP'], difficultyLevel: 'too_hard', suggestions: 'More examples' },
+    { rating: 4, usefulness: 4, difficultTopics: [' oop ', 'SQL'], difficultyLevel: 'too_hard' },
+  ])
+  assert.equal(analysis.feedbackCount, 2)
+  assert.equal(analysis.difficultTopics.find((item) => item.topic.toLowerCase() === 'oop').count, 2)
+  assert.equal(analysis.preferredDifficulty, 'too_hard')
+  assert.ok(analysis.recommendations.some((item) => item.includes('smaller steps')))
+})
+
+test('next-task ranking adapts to repeated difficulty and too-hard feedback', () => {
+  const tasks = [
+    { _id: 'easy', title: 'OOP basics', topic: 'OOP', status: 'pending', priority: 'Medium', difficulty: 'Easy', estimatedDuration: 20 },
+    { _id: 'hard', title: 'Advanced OOP', topic: 'OOP', status: 'pending', priority: 'High', difficulty: 'Hard', estimatedDuration: 20 },
+    { _id: 'sql', title: 'SQL practice', topic: 'SQL', status: 'pending', priority: 'High', difficulty: 'Easy', estimatedDuration: 20 },
+  ]
+  const feedback = [
+    { difficultTopics: ['OOP'], difficultyLevel: 'too_hard', usefulness: 2 },
+    { difficultTopics: ['OOP'], difficultyLevel: 'too_hard', usefulness: 3 },
+  ]
+  const recommendation = chooseNextTask(tasks, { feedback })
+  assert.equal(recommendation.task._id, 'easy')
+  assert.match(recommendation.reason, /difficult across 2 feedback entries/i)
+})
+
 test('memory storage scrubs credential-like values', () => {
   const memory = scrubMemoryValue({ learningGoal: 'Prepare for backend roles', learningPreferences: ['apiKey=sk-123456789012345678901234'] })
   assert.equal(memory.learningGoal, 'Prepare for backend roles')
   assert.doesNotMatch(memory.learningPreferences[0], /sk-123456789012345678901234/)
+})
+
+test('audit summaries redact credential, email, and URL content', () => {
+  const safe = redactAuditText('apiKey=sk-123456789012345678901234 contact person@example.com https://private.example/path')
+  assert.doesNotMatch(safe, /sk-123456789012345678901234|person@example\.com|private\.example/)
+  assert.match(safe, /redacted/)
 })

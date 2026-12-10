@@ -7,7 +7,7 @@ import Feedback from '../models/Feedback.js'
 import AgentActionLog from '../models/AgentActionLog.js'
 import SafetyEvent from '../models/SafetyEvent.js'
 import AgentMemoryEvent from '../models/AgentMemoryEvent.js'
-import { captureFeedbackMemory } from './memoryService.js'
+import { captureFeedbackMemory, updateAgentMemory } from './memoryService.js'
 
 const demoEmail = 'anika.demo@prepmate.example'
 const taskSeed = [
@@ -65,13 +65,18 @@ export async function initializeDemoWorkspace() {
     { userId: user._id, sessionNumber: sessionSeed.findIndex((item) => item[0] === topicOne) + 1,
       title: `Placement practice · ${topicOne}`, topicsCovered: [topicOne, topicTwo], status: 'completed',
       messages: [{ role: 'assistant', content: feedbackText }, { role: 'assistant', content: recommendation }],
-      tasksCompleted: completed },
+      tasksCompleted: completed, dataOrigin: 'synthetic_demo', learningSnapshot: {
+        learningGoal: 'Prepare for a software engineering placement interview.', currentSkillLevel: 'intermediate',
+        weakTopics: topicOne === 'Arrays' ? ['Arrays'] : ['System design'], recommendations: [recommendation],
+        planTitle: topicOne === 'Arrays' ? 'Initial software engineering preparation plan' : 'Adapted software engineering preparation plan',
+      } },
   )))
+  await ChatSession.updateMany({ _id: { $in: createdSessions.map((item) => item._id) } }, { $set: { dataOrigin: 'synthetic_demo' } })
 
   const feedback = await upsert(Feedback, { userId: user._id, sessionId: createdSessions[4]._id }, {
     userId: user._id, sessionId: createdSessions[4]._id, rating: 4, usefulness: 5,
     difficultTopics: ['System design'], difficultyLevel: 'about_right',
-    suggestions: sessionSeed[4][2],
+    suggestions: sessionSeed[4][2], dataOrigin: 'synthetic_demo',
   })
   await captureFeedbackMemory(user._id, feedback)
 
@@ -83,7 +88,7 @@ export async function initializeDemoWorkspace() {
   ]
   const logs = await Promise.all(logSeed.map(([action, toolName, inputSummary, resultSummary, status]) => upsert(
     AgentActionLog, { userId: user._id, action, toolName },
-    { userId: user._id, action, toolName, inputSummary, resultSummary, status },
+    { userId: user._id, action, toolName, inputSummary, resultSummary, status, dataOrigin: 'synthetic_demo', decisionSummary: 'Seeded synthetic demo audit record.' },
   )))
 
   const safetyEvent = await upsert(SafetyEvent, { userId: user._id, eventType: 'demo_safety_notice' }, {
@@ -91,10 +96,54 @@ export async function initializeDemoWorkspace() {
     description: 'This workspace contains synthetic demo content only. No personal study data is stored in this sample event.',
     status: 'resolved',
   })
+  await SafetyEvent.updateOne({ _id: safetyEvent._id }, { $set: { dataOrigin: 'synthetic_demo' } })
 
   const tasks = await StudyTask.find({ userId: user._id, learningPlanId: plan._id }).sort({ createdAt: 1 })
   const sessions = await ChatSession.find({ userId: user._id }).sort({ sessionNumber: 1 })
   return { user, plan, tasks, memory, sessions, feedback: [feedback], logs, safetyEvents: [safetyEvent] }
+}
+
+export async function loadAdaptiveDemoScenario(userId) {
+  const user = await User.findOne({ _id: userId, isDemo: true })
+  if (!user) throw new Error('Adaptive demo scenario is available only for a demo profile.')
+  const oldSynthetic = await ChatSession.find({ userId, dataOrigin: 'synthetic_demo' }).select('_id').lean()
+  const oldIds = oldSynthetic.map(({ _id }) => _id)
+  if (oldIds.length) await Feedback.deleteMany({ userId, sessionId: { $in: oldIds } })
+  await ChatSession.deleteMany({ userId, dataOrigin: 'synthetic_demo' })
+  const currentSessions = await ChatSession.find({ userId }).select('sessionNumber').lean()
+  const usedNumbers = new Set(currentSessions.map(({ sessionNumber }) => sessionNumber))
+  const numbers = [1, 2, 3, 4, 5].map((number) => usedNumbers.has(number) ? Math.max(0, ...usedNumbers) + number : number)
+  const history = [
+    { topics: ['Arrays', 'Java fundamentals'], completed: 1, weak: ['Arrays', 'OOP'], plan: 'Initial Java placement plan', recommendations: ['Review array fundamentals', 'Try an introductory OOP exercise'], feedback: { rating: 3, usefulness: 3, difficultTopics: ['Arrays'], difficultyLevel: 'about_right', suggestions: 'I need more practice with array edge cases.' } },
+    { topics: ['OOP', 'Classes'], completed: 2, weak: ['OOP'], plan: 'Java placement plan', recommendations: ['Practice inheritance and interfaces'], feedback: { rating: 3, usefulness: 2, difficultTopics: ['OOP'], difficultyLevel: 'too_hard', suggestions: 'Please break OOP into smaller examples.' } },
+    { topics: ['OOP', 'Inheritance'], completed: 1, weak: ['OOP'], plan: 'Java placement plan', recommendations: ['Work through a small inheritance example'], feedback: { rating: 2, usefulness: 2, difficultTopics: ['OOP'], difficultyLevel: 'too_hard', suggestions: 'The OOP explanation is still difficult.' } },
+    { topics: ['Collections', 'OOP'], completed: 2, weak: ['OOP'], plan: 'Java placement plan', recommendations: ['Continue OOP with guided examples'], feedback: { rating: 4, usefulness: 4, difficultTopics: ['OOP'], difficultyLevel: 'about_right', suggestions: 'The smaller examples helped.' } },
+    { topics: ['OOP', 'Mock interview'], completed: 3, weak: ['OOP'], plan: 'Revised Java placement plan', recommendations: ['Start with a short OOP example, then progress to a medium exercise'], feedback: { rating: 4, usefulness: 5, difficultTopics: ['OOP'], difficultyLevel: 'about_right', suggestions: 'Keep the examples-first approach for OOP.' } },
+  ]
+  const created = []
+  for (let index = 0; index < history.length; index += 1) {
+    const item = history[index]
+    const session = await ChatSession.create({
+      userId, sessionNumber: numbers[index], title: `Synthetic adaptation demo · Session ${index + 1}`,
+      topicsCovered: item.topics, tasksCompleted: item.completed, status: 'completed', dataOrigin: 'synthetic_demo',
+      messages: [{ role: 'assistant', content: `Synthetic demonstration record. Session ${index + 1} recommendation: ${item.recommendations.join('; ')}.` }],
+      learningSnapshot: { learningGoal: 'Prepare for Java developer placements.', currentSkillLevel: 'intermediate', weakTopics: item.weak, recommendations: item.recommendations, planTitle: item.plan },
+      createdAt: new Date(Date.now() - (history.length - index) * 86400000), updatedAt: new Date(Date.now() - (history.length - index) * 86400000),
+    })
+    const feedback = await Feedback.create({ userId, sessionId: session._id, ...item.feedback, dataOrigin: 'synthetic_demo', createdAt: session.createdAt })
+    created.push({ session, feedback })
+  }
+  const actualMemory = await AgentMemory.findOne({ userId }).lean()
+  const actualFeedback = await Feedback.find({ userId }).sort({ createdAt: 1 }).lean()
+  const syntheticMemory = actualFeedback.map((item) => ({ sessionId: item.sessionId, dataOrigin: item.dataOrigin, rating: item.rating, usefulness: item.usefulness, difficultTopics: item.difficultTopics, difficultyLevel: item.difficultyLevel, suggestion: item.suggestions.slice(0, 300), createdAt: item.createdAt }))
+  const oldIdSet = new Set(oldIds.map(String))
+  const actualEntries = (actualMemory?.previousFeedback || []).filter((item) => item.dataOrigin !== 'synthetic_demo' && !oldIdSet.has(String(item.sessionId || '')))
+  const difficultTopics = [...new Set([...actualEntries.flatMap((item) => item.difficultTopics || []), ...history.flatMap((item) => item.feedback.difficultTopics)])]
+  const memory = await updateAgentMemory({ userId, changes: {
+    previousFeedback: [...actualEntries, ...syntheticMemory].slice(-20),
+    weakTopics: [...new Set([...(actualMemory?.weakTopics || []), ...difficultTopics])].slice(-30),
+  }, source: 'feedback', summary: 'Loaded explicitly labelled synthetic five-session feedback for the adaptation demo.' })
+  return { user, sessions: created.map((item) => item.session), feedback: created.map((item) => item.feedback), memory, label: 'Synthetic five-session adaptation scenario' }
 }
 
 export async function resetDemoWorkspace() {

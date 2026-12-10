@@ -2,6 +2,7 @@ import mongoose from 'mongoose'
 
 const feedbackMemorySchema = new mongoose.Schema({
   sessionId: { type: mongoose.Schema.Types.ObjectId, ref: 'ChatSession' },
+  dataOrigin: { type: String, enum: ['user', 'synthetic_demo'], default: 'user' },
   rating: { type: Number, min: 1, max: 5 },
   usefulness: { type: Number, min: 1, max: 5 },
   difficultTopics: { type: [{ type: String, trim: true, maxlength: 100 }], default: [] },

@@ -6,6 +6,8 @@ import LearningPlan from '../../models/LearningPlan.js'
 import StudyTask from '../../models/StudyTask.js'
 import User from '../../models/User.js'
 import { captureFeedbackMemory, captureRecommendationMemory, captureTaskCompletionMemory, updateAgentMemory } from '../memoryService.js'
+import { analyzeFeedback, feedbackDifficultyScore, feedbackPriority } from '../feedbackService.js'
+import { authorizeToolExecution } from '../safetyService.js'
 
 const text = (value, name, max = 500, required = true) => {
   if (typeof value !== 'string' || (required && !value.trim()) || value.length > max) throw new Error(`${name} must be ${required ? 'a non-empty ' : 'a '}string up to ${max} characters.`)
@@ -32,7 +34,8 @@ const strings = (value, name, maxItems = 20, maxLength = 100) => {
 }
 const result = (data, summary) => ({ data, summary })
 
-export function chooseNextTask(allTasks, { weakTopics = [], completedTopics = [], maxMinutes = 600 } = {}) {
+export function chooseNextTask(allTasks, { weakTopics = [], completedTopics = [], maxMinutes = 600, feedback = [] } = {}) {
+  const feedbackAnalysis = analyzeFeedback(feedback)
   const weak = new Set(weakTopics.map((topic) => String(topic).toLowerCase()))
   const completed = new Set(completedTopics.map((topic) => String(topic).toLowerCase()))
   const countsByTopic = new Map()
@@ -48,10 +51,13 @@ export function chooseNextTask(allTasks, { weakTopics = [], completedTopics = []
   const unfinishedTopics = pending.filter((item) => !completed.has(String(item.topic).toLowerCase()))
   const candidates = unfinishedTopics.length ? unfinishedTopics : pending
   const priority = { High: 3, Medium: 2, Low: 1 }
-  candidates.sort((a, b) => Number(weak.has(String(b.topic).toLowerCase())) - Number(weak.has(String(a.topic).toLowerCase())) || Number(completed.has(String(a.topic).toLowerCase())) - Number(completed.has(String(b.topic).toLowerCase())) || priority[b.priority] - priority[a.priority] || a.estimatedDuration - b.estimatedDuration || new Date(a.createdAt || 0) - new Date(b.createdAt || 0))
+  candidates.sort((a, b) => Number(weak.has(String(b.topic).toLowerCase())) - Number(weak.has(String(a.topic).toLowerCase())) || feedbackPriority(b.topic, feedbackAnalysis) - feedbackPriority(a.topic, feedbackAnalysis) || Number(completed.has(String(a.topic).toLowerCase())) - Number(completed.has(String(b.topic).toLowerCase())) || feedbackDifficultyScore(b.difficulty, feedbackAnalysis) - feedbackDifficultyScore(a.difficulty, feedbackAnalysis) || priority[b.priority] - priority[a.priority] || a.estimatedDuration - b.estimatedDuration || new Date(a.createdAt || 0) - new Date(b.createdAt || 0))
   const task = candidates[0] || null
   let reason = 'It is an unfinished task that fits your available study time.'
-  if (task && weak.has(String(task.topic).toLowerCase())) reason = `${task.topic} is listed as a focus area in your saved learning memory or feedback.`
+  if (task && feedbackPriority(task.topic, feedbackAnalysis) > 1) reason = `${task.topic} has been difficult across ${feedbackPriority(task.topic, feedbackAnalysis)} feedback entries, so it is prioritized for more practice.`
+  else if (task && weak.has(String(task.topic).toLowerCase())) reason = `${task.topic} is listed as a focus area in your saved learning memory or feedback.`
+  else if (task && feedbackAnalysis.preferredDifficulty === 'too_easy' && task.difficulty === 'Hard') reason = 'You said recent sessions felt too easy, so a harder task is prioritized.'
+  else if (task && feedbackAnalysis.preferredDifficulty === 'too_hard' && task.difficulty === 'Easy') reason = 'You said recent sessions felt too difficult, so a smaller, easier task is prioritized.'
   else if (task && unfinishedTopics.length) reason = 'This topic is still unfinished; topics marked complete were deprioritized.'
   else if (task && completed.size) reason = 'This task is still pending and fits your available study time.'
   else if (task) reason = 'It is a high-priority unfinished task that fits your available study time.'
@@ -100,7 +106,7 @@ export function validateToolInput(name, input = {}) {
 export async function executeTool(name, rawInput, context) {
   validateToolInput(name, rawInput)
   const definition = toolDefinitions.find((tool) => tool.name === name)
-  if (!definition?.permission || !await User.exists({ _id: context.userId, isDemo: true })) throw new Error('This profile is not authorized to execute the requested tool.')
+  await authorizeToolExecution({ userId: context.userId, definition })
   const { userId, sessionId } = context
   switch (name) {
     case 'createLearningPlan': {
@@ -157,8 +163,8 @@ export async function executeTool(name, rawInput, context) {
       const weak = new Set([...(memory?.weakTopics || []), ...(memory?.previousFeedback || []).flatMap((item) => item.difficultTopics || [])].map((topic) => topic.toLowerCase()))
       const completedTopics = new Set((memory?.completedTopics || []).map((topic) => topic.toLowerCase()))
       const maxMinutes = boundedNumber(rawInput.maxMinutes, 'maxMinutes', 5, 600, 600)
-      const allTasks = await StudyTask.find({ userId }).lean()
-      const { task, reason } = chooseNextTask(allTasks, { weakTopics: [...weak], completedTopics: [...completedTopics], maxMinutes })
+      const [allTasks, feedback] = await Promise.all([StudyTask.find({ userId }).lean(), Feedback.find({ userId }).sort({ createdAt: -1 }).limit(20).lean()])
+      const { task, reason } = chooseNextTask(allTasks, { weakTopics: [...weak], completedTopics: [...completedTopics], maxMinutes, feedback })
       if (task && context.rememberRecommendation !== false) await captureRecommendationMemory(userId, { ...task, recommendationReason: reason })
       return result(task ? { ...task, recommendationReason: reason } : null, task ? `Recommended “${task.title}”. ${reason} Estimated time: ${task.estimatedDuration} minutes.` : 'There are no pending tasks within that time limit.')
     }

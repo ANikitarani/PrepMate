@@ -40,12 +40,29 @@ export async function connectDatabase() {
   state = 'connecting'
   try {
     await mongoose.connect(uri, { serverSelectionTimeoutMS: 7000 })
+    await removeObsoleteUniqueIndexes()
     return true
   } catch (error) {
     state = 'disconnected'
     lastError = error.code || error.name || 'connection_error'
     console.error(`MongoDB connection failed (${lastError}). Check MONGODB_URI and database network access.`)
     return false
+  }
+}
+
+async function removeObsoleteUniqueIndexes() {
+  const obsolete = [
+    ['agentactionlogs', 'userId_1_action_1_toolName_1'],
+    ['safetyevents', 'userId_1_eventType_1'],
+  ]
+  for (const [collectionName, indexName] of obsolete) {
+    try {
+      const collection = mongoose.connection.collection(collectionName)
+      const indexes = await collection.indexes()
+      if (indexes.some((index) => index.name === indexName)) await collection.dropIndex(indexName)
+    } catch (error) {
+      if (![26, 27].includes(error.code) && error.codeName !== 'NamespaceNotFound') console.warn(`Could not update obsolete ${collectionName} index (${error.code || error.name}).`)
+    }
   }
 }
 

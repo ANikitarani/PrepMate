@@ -5,6 +5,7 @@ import asyncHandler from '../utils/asyncHandler.js'
 import pick from '../utils/pick.js'
 import { requireDemoOwnedRecord, requireDemoUser, sendData } from '../services/resourceService.js'
 import { captureTaskCompletionMemory } from '../services/memoryService.js'
+import { recordAgentAction, recordSafetyEvent } from '../services/safetyService.js'
 
 const writable = ['title', 'description', 'topic', 'difficulty', 'priority', 'estimatedDuration', 'status']
 
@@ -44,7 +45,12 @@ export const completeTask = asyncHandler(async (req, res) => {
 })
 
 export const deleteTask = asyncHandler(async (req, res) => {
+  if (req.body?.confirmation !== 'DELETE_STUDY_TASK') {
+    await recordSafetyEvent({ userId: req.demoUserId, eventType: 'confirmation_required', description: 'Deleting a study task requires explicit server-checked confirmation.' })
+    throw new ApiError(400, 'Confirm with DELETE_STUDY_TASK to delete this task.')
+  }
   const task = await requireDemoOwnedRecord(StudyTask, req.params.id, req.demoUserId)
   await task.deleteOne()
+  await recordAgentAction({ userId: req.demoUserId, action: 'deleteStudyTask', toolName: 'deleteStudyTask', inputSummary: 'Explicit confirmation supplied.', decisionSummary: 'User confirmed deletion of the selected study task.', resultSummary: 'Study task deleted.', status: 'completed' })
   return res.json({ success: true, message: 'Study task was deleted.' })
 })

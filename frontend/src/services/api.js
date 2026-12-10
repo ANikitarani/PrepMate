@@ -23,6 +23,7 @@ export const demoApi = {
     if (typeof window !== 'undefined') window.sessionStorage.removeItem('prepmate-demo-user-id')
     return result
   },
+  loadAdaptiveScenario: (userId) => dataOf(api.post('/demo/adaptive-scenario', { userId })),
 }
 
 export const userApi = {
@@ -39,7 +40,7 @@ export const planApi = {
   create: (payload) => dataOf(api.post('/plans', payload)),
   list: (userId) => dataOf(api.get(`/plans/${userId}`)),
   update: (id, payload) => dataOf(api.put(`/plans/${id}`, payload)),
-  remove: (id) => unwrap(api.delete(`/plans/${id}`)),
+  remove: (id) => unwrap(api.delete(`/plans/${id}`, { data: { confirmation: 'DELETE_LEARNING_PLAN' } })),
 }
 
 export const taskApi = {
@@ -47,7 +48,7 @@ export const taskApi = {
   list: (userId) => dataOf(api.get(`/tasks/${userId}`)),
   update: (id, payload) => dataOf(api.put(`/tasks/${id}`, payload)),
   complete: (id) => dataOf(api.patch(`/tasks/${id}/complete`)),
-  remove: (id) => unwrap(api.delete(`/tasks/${id}`)),
+  remove: (id) => unwrap(api.delete(`/tasks/${id}`, { data: { confirmation: 'DELETE_STUDY_TASK' } })),
 }
 
 export const memoryApi = {
@@ -69,6 +70,7 @@ export const sessionApi = {
 export const feedbackApi = {
   create: (payload) => dataOf(api.post('/feedback', payload)),
   list: (userId) => dataOf(api.get(`/feedback/${userId}`)),
+  analysis: (userId) => dataOf(api.get(`/feedback/${userId}/analysis`)),
 }
 
 export const activityApi = {

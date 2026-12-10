@@ -40,7 +40,7 @@ export async function captureFeedbackMemory(userId, feedback) {
   if (latestClear && new Date(feedbackDate) <= new Date(latestClear.createdAt)) return existing
   const sessionId = feedback.sessionId ? String(feedback.sessionId) : ''
   if (sessionId && existing?.previousFeedback?.some((item) => String(item.sessionId || '') === sessionId)) return existing
-  const feedbackEntry = { ...(sessionId ? { sessionId } : {}), rating: feedback.rating, usefulness: feedback.usefulness, difficultTopics: feedback.difficultTopics || [], difficultyLevel: feedback.difficultyLevel, suggestion: String(feedback.suggestions || '').slice(0, 300), createdAt: feedbackDate }
+  const feedbackEntry = { ...(sessionId ? { sessionId } : {}), dataOrigin: feedback.dataOrigin || 'user', rating: feedback.rating, usefulness: feedback.usefulness, difficultTopics: feedback.difficultTopics || [], difficultyLevel: feedback.difficultyLevel, suggestion: String(feedback.suggestions || '').slice(0, 300), createdAt: feedbackDate }
   const previousFeedback = [...(existing?.previousFeedback || []), feedbackEntry].slice(-20)
   const weakTopics = [...(existing?.weakTopics || [])]
   for (const topic of feedback.difficultTopics || []) if (!weakTopics.some((saved) => saved.toLowerCase() === topic.toLowerCase())) weakTopics.push(topic)

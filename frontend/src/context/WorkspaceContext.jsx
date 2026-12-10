@@ -20,7 +20,7 @@ function fallbackData() {
     memory: { ...localMemory, strongTopics: [...localMemory.strongTopics], weakTopics: [...localMemory.weakTopics], completedTopics: [...localMemory.completedTopics], learningPreferences: [...localMemory.learningPreferences] },
     sessions: localSessions.map((session) => ({ ...session, _id: `local-session-${session.number}`, sessionNumber: session.number, topicsCovered: session.topics, tasksCompleted: session.completed, status: 'completed', createdAt: new Date(2026, 9, 12 + (session.number - 1) * 4).toISOString(), messages: [{ content: session.feedback }, { content: session.recommendation }] })),
     feedback: [], memoryHistory: [],
-    activities: localActivities.map((activity) => ({ ...activity, _id: `local-log-${activity.id}`, toolName: activity.tool, resultSummary: activity.result, timestamp: new Date().toISOString(), status: activity.status === 'In review' ? 'in_review' : 'completed' })),
+    activities: localActivities.map((activity) => ({ ...activity, _id: `local-log-${activity.id}`, toolName: activity.tool, resultSummary: activity.result, timestamp: new Date().toISOString(), status: activity.status === 'In review' ? 'in_review' : 'completed', dataOrigin: 'synthetic_demo' })),
     safetyEvents: [],
   }
 }
@@ -50,10 +50,10 @@ function makeMemoryItems(memory, feedback = []) {
   return items
 }
 
-function normalizeData({ user, plans, tasks, memory, sessions, feedback, activities, safetyEvents, recommendation, memoryHistory }) {
+function normalizeData({ user, plans, tasks, memory, sessions, feedback, activities, safetyEvents, recommendation, memoryHistory, feedbackAnalysis }) {
   const feedbackBySession = new Map(feedback.map((item) => [String(item.sessionId), item]))
   return {
-    user, recommendation, memoryHistory,
+    user, recommendation, memoryHistory, feedbackAnalysis,
     plans,
     tasks: tasks.map((task) => ({ ...task, id: task._id, duration: `${task.estimatedDuration} min`, done: task.status === 'completed' })),
     memory,
@@ -82,13 +82,13 @@ export function WorkspaceProvider({ children }) {
   }, [])
 
   const loadRemote = useCallback(async (userId) => {
-    const [user, plans, tasks, sessions, feedback, activities, safetyEvents] = await Promise.all([
+    const [user, plans, tasks, sessions, feedback, activities, safetyEvents, feedbackAnalysis] = await Promise.all([
       userApi.get(userId), planApi.list(userId), taskApi.list(userId),
-      sessionApi.list(userId), feedbackApi.list(userId), activityApi.logs(userId), activityApi.safetyEvents(userId),
+      sessionApi.list(userId), feedbackApi.list(userId), activityApi.logs(userId), activityApi.safetyEvents(userId), feedbackApi.analysis(userId).catch(() => null),
     ])
     const recommendation = await agentApi.recommendation().catch(() => null)
     const [memory, memoryHistory] = await Promise.all([memoryApi.get(userId), memoryApi.history(userId).catch(() => [])])
-    const workspace = normalizeData({ user, plans, tasks, memory, sessions, feedback, activities, safetyEvents, recommendation, memoryHistory })
+    const workspace = normalizeData({ user, plans, tasks, memory, sessions, feedback, activities, safetyEvents, recommendation, memoryHistory, feedbackAnalysis })
     setData(workspace)
     setSource('backend')
     return workspace
@@ -98,8 +98,8 @@ export function WorkspaceProvider({ children }) {
     if (source !== 'backend') return null
     try {
       const recommendation = await agentApi.recommendation()
-      const [memory, memoryHistory] = await Promise.all([memoryApi.get(data.user._id), memoryApi.history(data.user._id)])
-      setData((current) => ({ ...current, recommendation, memory, memoryHistory }))
+      const [memory, memoryHistory, feedbackAnalysis] = await Promise.all([memoryApi.get(data.user._id), memoryApi.history(data.user._id), feedbackApi.analysis(data.user._id).catch(() => null)])
+      setData((current) => ({ ...current, recommendation, memory, memoryHistory, feedbackAnalysis }))
       return recommendation
     } catch { return null }
   }, [data.user?._id, source])
@@ -272,14 +272,28 @@ export function WorkspaceProvider({ children }) {
     try {
       const item = source === 'backend' ? await feedbackApi.create(payload) : { ...payload, _id: `local-feedback-${Date.now()}`, createdAt: new Date().toISOString() }
       setData((current) => ({ ...current, feedback: [item, ...current.feedback] }))
+      if (source === 'backend') void loadRemote(data.user._id).catch(() => {})
       void refreshRecommendation()
       notify(source === 'backend' ? 'Session feedback saved.' : 'Feedback saved to this local demo session.')
       return true
     } catch (requestError) { notify(requestError.response?.data?.message || 'Could not save feedback.', 'error'); return false }
-  }, [notify, refreshRecommendation, source])
+  }, [data.user?._id, loadRemote, notify, refreshRecommendation, source])
+
+  const loadAdaptiveScenario = useCallback(async () => {
+    if (source !== 'backend' || !data.user?._id) return false
+    try {
+      await demoApi.loadAdaptiveScenario(data.user._id)
+      await loadRemote(data.user._id)
+      notify('Loaded five synthetic sessions for the adaptation demo.')
+      return true
+    } catch (requestError) {
+      notify(requestError.response?.data?.message || 'Could not load the adaptation demo.', 'error')
+      return false
+    }
+  }, [data.user?._id, loadRemote, notify, source])
 
   const memoryItems = useMemo(() => makeMemoryItems(data.memory, data.feedback), [data.feedback, data.memory])
-  const value = useMemo(() => ({ ...data, source, loading, error, toast, memoryItems, notify, refresh, refreshWorkspaceData, refreshRecommendation, persistTask, createTask, deleteTask, saveMemoryItem, removeMemoryItem, addMemoryItem, clearMemory, saveProfile, createPlan, updatePlan, deletePlan, recordFeedback, dismissToast: () => setToast(null) }), [data, source, loading, error, toast, memoryItems, notify, refresh, refreshWorkspaceData, refreshRecommendation, persistTask, createTask, deleteTask, saveMemoryItem, removeMemoryItem, addMemoryItem, clearMemory, saveProfile, createPlan, updatePlan, deletePlan, recordFeedback])
+  const value = useMemo(() => ({ ...data, source, loading, error, toast, memoryItems, notify, refresh, refreshWorkspaceData, refreshRecommendation, persistTask, createTask, deleteTask, saveMemoryItem, removeMemoryItem, addMemoryItem, clearMemory, saveProfile, createPlan, updatePlan, deletePlan, recordFeedback, loadAdaptiveScenario, dismissToast: () => setToast(null) }), [data, source, loading, error, toast, memoryItems, notify, refresh, refreshWorkspaceData, refreshRecommendation, persistTask, createTask, deleteTask, saveMemoryItem, removeMemoryItem, addMemoryItem, clearMemory, saveProfile, createPlan, updatePlan, deletePlan, recordFeedback, loadAdaptiveScenario])
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
 }

@@ -69,10 +69,10 @@ The frontend runs at `http://localhost:5173` and proxies `/api` to port `5000`. 
 - Tasks: `POST /api/tasks`, `GET /api/tasks/:userId`, `PUT/DELETE /api/tasks/:id`, `PATCH /api/tasks/:id/complete`
 - Memory: `GET/PUT/DELETE /api/memory/:userId`, `GET /api/memory/:userId/search?q=...`, `GET /api/memory/:userId/history`, `GET /api/memory/:userId/summary`
 - Sessions: `POST /api/sessions`, `GET /api/sessions/:userId`, `GET /api/sessions/details/:sessionId`, `PUT /api/sessions/:id`
-- Feedback: `POST /api/feedback`, `GET /api/feedback/:userId`
+- Feedback: `POST /api/feedback`, `GET /api/feedback/:userId`, `GET /api/feedback/:userId/analysis`
 - Activity and safety: `GET /api/agent-logs/:userId`, `GET /api/safety-events/:userId`
 - Agent: `GET /api/agent/status`, `GET /api/agent/recommendations/next`, `POST /api/agent/sessions`, `GET /api/agent/sessions/:userId`, `GET /api/agent/sessions/:sessionId/details`, `POST /api/agent/sessions/:sessionId/messages`
-- Demo data: `POST /api/demo/initialize`; `POST /api/demo/reset` requires `{ "confirmation": "RESET_DEMO_DATA" }`.
+- Demo data: `POST /api/demo/initialize`; `POST /api/demo/adaptive-scenario` with the scoped `userId` loads an explicitly labelled synthetic five-session scenario; `POST /api/demo/reset` requires `{ "confirmation": "RESET_DEMO_DATA" }`.
 
 The frontend initializes the demo workspace, then loads its profile, plans, tasks, memory, session history, feedback, activity logs, and safety events through the API. If the API or database is unavailable, the workspace UI falls back to local synthetic demo data. The agent chat requires the backend and persists conversation messages in `ChatSession`.
 
@@ -94,7 +94,23 @@ The learning plan page also supports creating a plan from user-entered details, 
 
 All user data APIs are currently restricted to synthetic demo profiles while `DEMO_MODE` is enabled outside production. `X-Demo-User-Id` scopes requests and is not authentication. Production disables these demo APIs. Add real authentication and authorization before accessing real user data.
 
-Modules 7–10 are not implemented yet. Broader feedback-driven behavior comparisons across sessions, Session 1 vs Session 5 comparison, additional safety controls, real analytics, and hackathon submission materials remain future work.
+## Module 7 feedback adaptation
+
+Session feedback records include a 1–5 rating, usefulness, difficult topics, explanation difficulty, and suggestions. `GET /api/feedback/:userId/analysis` summarizes topic repetition, rating/usefulness averages, preferred difficulty, recommendation usefulness, and task completion counts. Task recommendations prioritize topics repeatedly marked difficult and adjust task difficulty when feedback says explanations were too easy or too hard. New session records capture a learning snapshot so session comparisons use saved goal, weak topics, recommendation, plan, and task counts rather than an assumed growth score.
+
+The Session History page collects feedback and compares selected sessions from their saved records. “Load synthetic 5-session demo” explicitly replaces only prior synthetic history for that profile and seeds five clearly marked synthetic sessions and feedback entries. This is a reproducible demonstration; it does not claim actual user improvement. Ask the assistant for a new plan after loading it to see prior feedback influence task choices. Synthetic records have `dataOrigin: synthetic_demo`; ordinary sessions and feedback default to `user`.
+
+## Module 8 safety and audit
+
+Tool execution passes a server-side allowlist, validates the exact JSON field set and values, checks the registered permission policy, and verifies the profile is a demo user. Tool names and user scope are assigned or checked by the server; model output is never executed as code. Ollama receives system instructions that identify messages, memory, feedback, and stored text as untrusted data. Rejected tool calls and invalid or out-of-scope requests create profile-scoped safety events without recording raw request contents. Audit log summaries redact credential-like strings, email addresses, and URLs.
+
+Agent message requests are limited to 30 per profile and client IP per five-minute window in each backend process. Exceeding the limit returns HTTP 429 and records a safety event.
+
+Deleting a task requires `{ "confirmation": "DELETE_STUDY_TASK" }`; deleting a plan and its tasks requires `{ "confirmation": "DELETE_LEARNING_PLAN" }`; clearing memory requires `{ "confirmation": "CLEAR_AGENT_MEMORY" }`; resetting demo data requires `{ "confirmation": "RESET_DEMO_DATA" }`. Controllers enforce these values independently of frontend dialogs. Obsolete unique indexes on activity and safety event types are removed at database connection so repeated audit events can be recorded.
+
+The activity page shows action, tool, status, timestamp, validated fields, concise decision summary, and result; the safety section lists rejections and confirmation checks. The demo scope header is not authentication, so real-user deployment still requires an authentication and authorization layer.
+
+Modules 9–10 remain unimplemented.
 
 ## Tests
 

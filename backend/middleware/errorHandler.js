@@ -1,10 +1,11 @@
 import ApiError from '../utils/ApiError.js'
+import { recordSafetyEvent } from '../services/safetyService.js'
 
 export function notFound(req, _res, next) {
   next(new ApiError(404, `Route not found: ${req.path}`))
 }
 
-export function errorHandler(error, _req, res, _next) {
+export function errorHandler(error, req, res, _next) {
   if (res.headersSent) return
   if (error?.type === 'entity.parse.failed') {
     return res.status(400).json({ success: false, message: 'Request body must contain valid JSON.' })
@@ -12,6 +13,10 @@ export function errorHandler(error, _req, res, _next) {
 
   let status = error.statusCode || error.status || 500
   let message = error.message
+  if (req.demoUserId && (status === 400 || status === 403 || error.code === 11000)) {
+    const eventType = status === 403 ? 'unauthorized_access' : status === 400 ? 'invalid_request' : 'rejected_duplicate_action'
+    void recordSafetyEvent({ userId: req.demoUserId, eventType, description: 'The API rejected a request after server-side validation.' }).catch(() => {})
+  }
   if (error.code === 11000) {
     status = 409
     message = 'A record with that unique value already exists.'

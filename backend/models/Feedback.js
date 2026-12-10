@@ -8,6 +8,7 @@ const feedbackSchema = new mongoose.Schema({
   difficultTopics: { type: [{ type: String, trim: true, maxlength: 100 }], default: [] },
   difficultyLevel: { type: String, enum: ['too_easy', 'about_right', 'too_hard'], default: 'about_right' },
   suggestions: { type: String, trim: true, maxlength: 1200, default: '' },
+  dataOrigin: { type: String, enum: ['user', 'synthetic_demo'], default: 'user', index: true },
 }, { timestamps: true })
 
 feedbackSchema.index({ userId: 1, createdAt: -1 })

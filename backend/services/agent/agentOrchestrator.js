@@ -1,11 +1,11 @@
 import mongoose from 'mongoose'
-import AgentActionLog from '../../models/AgentActionLog.js'
 import ChatSession from '../../models/ChatSession.js'
 import { buildAgentContext, toModelMessages } from './contextBuilder.js'
 import { createStatusTrace, safeConversation } from './agentStateService.js'
 import { checkOllama, requestFinalResponse } from './llmService.js'
 import { planAgentRequest } from './plannerService.js'
 import { executeTool, toolDefinitions, validateToolInput } from './toolRegistry.js'
+import { recordAgentAction, recordSafetyEvent } from '../safetyService.js'
 
 function normalizeClarification(value) {
   if (!value || typeof value !== 'object') return null
@@ -93,7 +93,7 @@ function fallbackDecision(message, context, state) {
 function safeSummary(value) { return String(value || '').replace(/https?:\/\/\S+|\b\S+@\S+\b/g, '[redacted]').slice(0, 1000) }
 
 async function logTool(userId, sessionId, name, args, status, summary) {
-  await AgentActionLog.create({ userId, action: `${name}:${sessionId}:${new mongoose.Types.ObjectId()}`, toolName: name, inputSummary: `Validated fields: ${Object.keys(args || {}).join(', ') || 'none'}`.slice(0, 1000), resultSummary: safeSummary(summary), status })
+  await recordAgentAction({ userId, action: `${name}:${sessionId}:${new mongoose.Types.ObjectId()}`, toolName: name, inputSummary: `Validated fields: ${Object.keys(args || {}).join(', ') || 'none'}`, decisionSummary: `Selected ${name} from the registered tool list to address the current request.`, resultSummary: safeSummary(summary), status })
 }
 
 export async function runAgentMessage({ userId, sessionId, message }) {
@@ -142,6 +142,7 @@ export async function runAgentMessage({ userId, sessionId, message }) {
     } catch (error) {
       const summary = safeSummary(error.message || 'Tool execution failed.')
       outcomes.push({ tool: name || 'unknown', success: false, summary })
+      await recordSafetyEvent({ userId, eventType: name ? 'tool_execution_rejected' : 'blocked_tool_call', description: `Rejected ${name || 'unknown'} tool request after server validation.` }).catch(() => {})
       if (name) await logTool(userId, sessionId, name, args || {}, 'failed', summary).catch(() => {})
     }
   }
