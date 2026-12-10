@@ -1,0 +1,15 @@
+{
+  "name": "prepmate-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Personal AI Placement Preparation Agent",
+  "scripts": {
+    "dev": "concurrently -k -n backend,frontend -c blue,green \"npm:dev:backend\" \"npm:dev:frontend\"",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "dev:backend": "npm --prefix backend run dev",
+    "start:backend": "npm --prefix backend start"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
+}
