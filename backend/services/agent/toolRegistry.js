@@ -5,6 +5,7 @@ import Feedback from '../../models/Feedback.js'
 import LearningPlan from '../../models/LearningPlan.js'
 import StudyTask from '../../models/StudyTask.js'
 import User from '../../models/User.js'
+import { captureFeedbackMemory, captureRecommendationMemory, captureTaskCompletionMemory, updateAgentMemory } from '../memoryService.js'
 
 const text = (value, name, max = 500, required = true) => {
   if (typeof value !== 'string' || (required && !value.trim()) || value.length > max) throw new Error(`${name} must be ${required ? 'a non-empty ' : 'a '}string up to ${max} characters.`)
@@ -31,13 +32,39 @@ const strings = (value, name, maxItems = 20, maxLength = 100) => {
 }
 const result = (data, summary) => ({ data, summary })
 
+export function chooseNextTask(allTasks, { weakTopics = [], completedTopics = [], maxMinutes = 600 } = {}) {
+  const weak = new Set(weakTopics.map((topic) => String(topic).toLowerCase()))
+  const completed = new Set(completedTopics.map((topic) => String(topic).toLowerCase()))
+  const countsByTopic = new Map()
+  for (const item of allTasks) {
+    const key = String(item.topic).toLowerCase()
+    const counts = countsByTopic.get(key) || { total: 0, completed: 0 }
+    counts.total += 1
+    if (item.status === 'completed') counts.completed += 1
+    countsByTopic.set(key, counts)
+  }
+  for (const [topic, counts] of countsByTopic) if (counts.total && counts.total === counts.completed) completed.add(topic)
+  const pending = allTasks.filter((item) => ['pending', 'in_progress'].includes(item.status) && item.estimatedDuration <= maxMinutes)
+  const unfinishedTopics = pending.filter((item) => !completed.has(String(item.topic).toLowerCase()))
+  const candidates = unfinishedTopics.length ? unfinishedTopics : pending
+  const priority = { High: 3, Medium: 2, Low: 1 }
+  candidates.sort((a, b) => Number(weak.has(String(b.topic).toLowerCase())) - Number(weak.has(String(a.topic).toLowerCase())) || Number(completed.has(String(a.topic).toLowerCase())) - Number(completed.has(String(b.topic).toLowerCase())) || priority[b.priority] - priority[a.priority] || a.estimatedDuration - b.estimatedDuration || new Date(a.createdAt || 0) - new Date(b.createdAt || 0))
+  const task = candidates[0] || null
+  let reason = 'It is an unfinished task that fits your available study time.'
+  if (task && weak.has(String(task.topic).toLowerCase())) reason = `${task.topic} is listed as a focus area in your saved learning memory or feedback.`
+  else if (task && unfinishedTopics.length) reason = 'This topic is still unfinished; topics marked complete were deprioritized.'
+  else if (task && completed.size) reason = 'This task is still pending and fits your available study time.'
+  else if (task) reason = 'It is a high-priority unfinished task that fits your available study time.'
+  return { task, reason }
+}
+
 export const toolDefinitions = [
   { name: 'createLearningPlan', description: 'Create a new learning plan for the current demo profile.', permission: 'write:plans', input: '{title, description?, targetRole?, targetDate?}' },
   { name: 'addStudyTask', description: 'Add a study task to an existing or newly created learning plan.', permission: 'write:tasks', input: '{title, topic, planId?, description?, difficulty?, priority?, estimatedDuration?}' },
   { name: 'updateTaskStatus', description: 'Change a task to pending, in_progress, or completed.', permission: 'write:tasks', input: '{taskId, status}' },
   { name: 'getUserProgress', description: 'Read counts of the current profile tasks and plans.', permission: 'read:progress', input: '{}' },
   { name: 'retrieveUserMemory', description: 'Retrieve the current profile learning memory.', permission: 'read:memory', input: '{}' },
-  { name: 'saveUserMemory', description: 'Save relevant learning goal, strengths, weak topics, or preferences.', permission: 'write:memory', input: '{learningGoal?, strongTopics?, weakTopics?, completedTopics?, learningPreferences?, preferredLearningStyle?}' },
+  { name: 'saveUserMemory', description: 'Save relevant learning goal, skill, strengths, weak topics, completed topics, observations, or preferences.', permission: 'write:memory', input: '{learningGoal?, currentSkillLevel?, strongTopics?, weakTopics?, completedTopics?, learningPreferences?, preferredLearningStyle?, observations?}' },
   { name: 'recommendNextTask', description: 'Recommend the next pending task using weak topics, duration, and current progress.', permission: 'read:tasks', input: '{maxMinutes?}' },
   { name: 'recordFeedback', description: 'Save feedback for the current conversation session.', permission: 'write:feedback', input: '{rating, usefulness, difficultTopics?, difficultyLevel?, suggestions?}' },
   { name: 'getSessionHistory', description: 'Read recent sessions for the current profile.', permission: 'read:sessions', input: '{limit?}' },
@@ -51,7 +78,7 @@ export function validateToolInput(name, input = {}) {
     createLearningPlan: ['title', 'description', 'targetRole', 'targetDate'],
     addStudyTask: ['title', 'topic', 'planId', 'description', 'difficulty', 'priority', 'estimatedDuration'],
     updateTaskStatus: ['taskId', 'status'], getUserProgress: [], retrieveUserMemory: [],
-    saveUserMemory: ['learningGoal', 'strongTopics', 'weakTopics', 'completedTopics', 'learningPreferences', 'preferredLearningStyle'],
+    saveUserMemory: ['learningGoal', 'currentSkillLevel', 'strongTopics', 'weakTopics', 'completedTopics', 'learningPreferences', 'preferredLearningStyle', 'observations'],
     recommendNextTask: ['maxMinutes'], recordFeedback: ['rating', 'usefulness', 'difficultTopics', 'difficultyLevel', 'suggestions'],
     getSessionHistory: ['limit'], generateProgressSummary: [],
   }
@@ -61,7 +88,7 @@ export function validateToolInput(name, input = {}) {
     case 'createLearningPlan': text(input.title, 'title', 160); if (input.description !== undefined) text(input.description, 'description', 1200, false); if (input.targetRole !== undefined) text(input.targetRole, 'targetRole', 120, false); if (input.targetDate !== undefined && Number.isNaN(new Date(text(input.targetDate, 'targetDate', 40)).getTime())) throw new Error('targetDate must be a valid date.'); break
     case 'addStudyTask': text(input.title, 'title', 180); text(input.topic, 'topic', 100); if (input.planId && input.planId !== '__created_plan__') idValue(input.planId, 'planId'); if (input.description !== undefined) text(input.description, 'description', 1200, false); if (input.difficulty !== undefined) enumValue(input.difficulty, 'difficulty', ['Easy', 'Medium', 'Hard']); if (input.priority !== undefined) enumValue(input.priority, 'priority', ['Low', 'Medium', 'High']); if (input.estimatedDuration !== undefined) boundedNumber(input.estimatedDuration, 'estimatedDuration', 5, 600); break
     case 'updateTaskStatus': idValue(input.taskId, 'taskId'); enumValue(input.status, 'status', ['pending', 'in_progress', 'completed']); break
-    case 'saveUserMemory': if (!Object.keys(input).length) throw new Error('At least one memory field is required.'); if (input.learningGoal !== undefined) text(input.learningGoal, 'learningGoal', 500, false); for (const field of ['strongTopics', 'weakTopics', 'completedTopics', 'learningPreferences']) if (input[field] !== undefined) strings(input[field], field, 20, field === 'learningPreferences' ? 300 : 100); if (input.preferredLearningStyle !== undefined) enumValue(input.preferredLearningStyle, 'preferredLearningStyle', ['examples_first', 'visual', 'reading', 'practice_first', 'mixed']); break
+    case 'saveUserMemory': if (!Object.keys(input).length) throw new Error('At least one memory field is required.'); if (input.learningGoal !== undefined) text(input.learningGoal, 'learningGoal', 500, false); if (input.currentSkillLevel !== undefined) enumValue(input.currentSkillLevel, 'currentSkillLevel', ['beginner', 'intermediate', 'advanced']); for (const field of ['strongTopics', 'weakTopics', 'completedTopics', 'learningPreferences']) if (input[field] !== undefined) strings(input[field], field, 20, field === 'learningPreferences' ? 300 : 100); if (input.observations !== undefined && (!Array.isArray(input.observations) || input.observations.length > 20 || input.observations.some((item) => !item || typeof item !== 'object' || Array.isArray(item) || Object.keys(item).some((key) => !['topic', 'observation'].includes(key))))) throw new Error('observations must be a list of topic and observation objects.'); if (input.observations) for (const item of input.observations) { if (item.topic !== undefined) text(item.topic, 'observation topic', 100, false); text(item.observation, 'observation', 500) } if (input.preferredLearningStyle !== undefined) enumValue(input.preferredLearningStyle, 'preferredLearningStyle', ['examples_first', 'visual', 'reading', 'practice_first', 'mixed']); break
     case 'recommendNextTask': if (input.maxMinutes !== undefined) boundedNumber(input.maxMinutes, 'maxMinutes', 5, 600); break
     case 'recordFeedback': boundedNumber(input.rating, 'rating', 1, 5); boundedNumber(input.usefulness, 'usefulness', 1, 5); if (input.difficultTopics !== undefined) strings(input.difficultTopics, 'difficultTopics', 20); if (input.difficultyLevel !== undefined) enumValue(input.difficultyLevel, 'difficultyLevel', ['too_easy', 'about_right', 'too_hard']); if (input.suggestions !== undefined) text(input.suggestions, 'suggestions', 1200, false); break
     case 'getSessionHistory': if (input.limit !== undefined) boundedNumber(input.limit, 'limit', 1, 20); break
@@ -99,6 +126,7 @@ export async function executeTool(name, rawInput, context) {
       task.status = enumValue(rawInput.status, 'status', ['pending', 'in_progress', 'completed'])
       task.completedAt = task.status === 'completed' ? (task.completedAt || new Date()) : null
       await task.save()
+      await captureTaskCompletionMemory(userId, task)
       return result(task, `Updated “${task.title}” to ${task.status}.`)
     }
     case 'getUserProgress':
@@ -115,19 +143,24 @@ export async function executeTool(name, rawInput, context) {
       const update = {}
       if (rawInput.learningGoal !== undefined) update.learningGoal = text(rawInput.learningGoal, 'learningGoal', 500, false)
       for (const field of ['strongTopics', 'weakTopics', 'completedTopics', 'learningPreferences']) if (rawInput[field] !== undefined) update[field] = strings(rawInput[field], field, 20, field === 'learningPreferences' ? 300 : 100)
+      if (rawInput.currentSkillLevel !== undefined) update.currentSkillLevel = enumValue(rawInput.currentSkillLevel, 'currentSkillLevel', ['beginner', 'intermediate', 'advanced'])
+      if (rawInput.observations !== undefined) update.observations = rawInput.observations.map((item) => ({ topic: text(item.topic ?? '', 'observation topic', 100, false), observation: text(item.observation, 'observation', 500), source: 'agent', createdAt: new Date() })).slice(-50)
       if (rawInput.preferredLearningStyle !== undefined) update.preferredLearningStyle = enumValue(rawInput.preferredLearningStyle, 'preferredLearningStyle', ['examples_first', 'visual', 'reading', 'practice_first', 'mixed'])
       if (!Object.keys(update).length) throw new Error('At least one memory field is required.')
-      const memory = await AgentMemory.findOneAndUpdate({ userId }, { $set: update, $setOnInsert: { userId } }, { upsert: true, returnDocument: 'after', runValidators: true, setDefaultsOnInsert: true })
+      const memory = await updateAgentMemory({ userId, changes: update, source: 'agent', summary: 'Agent saved learning profile details.' })
+      const profileUpdate = Object.fromEntries(['learningGoal', 'currentSkillLevel'].filter((field) => update[field] !== undefined).map((field) => [field, memory[field]]))
+      if (Object.keys(profileUpdate).length) await User.updateOne({ _id: userId, isDemo: true }, { $set: profileUpdate })
       return result(memory, 'Saved the relevant learning memory.')
     }
     case 'recommendNextTask': {
       const memory = await AgentMemory.findOne({ userId }).lean()
-      const weak = new Set((memory?.weakTopics || []).map((topic) => topic.toLowerCase()))
+      const weak = new Set([...(memory?.weakTopics || []), ...(memory?.previousFeedback || []).flatMap((item) => item.difficultTopics || [])].map((topic) => topic.toLowerCase()))
+      const completedTopics = new Set((memory?.completedTopics || []).map((topic) => topic.toLowerCase()))
       const maxMinutes = boundedNumber(rawInput.maxMinutes, 'maxMinutes', 5, 600, 600)
-      const tasks = await StudyTask.find({ userId, status: { $in: ['pending', 'in_progress'] }, estimatedDuration: { $lte: maxMinutes } }).sort({ priority: -1, estimatedDuration: 1, createdAt: 1 }).lean()
-      tasks.sort((a, b) => Number(weak.has(b.topic.toLowerCase())) - Number(weak.has(a.topic.toLowerCase())) || a.estimatedDuration - b.estimatedDuration)
-      const task = tasks[0] || null
-      return result(task, task ? `Recommended “${task.title}”${weak.has(task.topic.toLowerCase()) ? ` because ${task.topic} is a saved focus area` : ''}; it takes about ${task.estimatedDuration} minutes.` : 'There are no pending tasks within that time limit.')
+      const allTasks = await StudyTask.find({ userId }).lean()
+      const { task, reason } = chooseNextTask(allTasks, { weakTopics: [...weak], completedTopics: [...completedTopics], maxMinutes })
+      if (task && context.rememberRecommendation !== false) await captureRecommendationMemory(userId, { ...task, recommendationReason: reason })
+      return result(task ? { ...task, recommendationReason: reason } : null, task ? `Recommended “${task.title}”. ${reason} Estimated time: ${task.estimatedDuration} minutes.` : 'There are no pending tasks within that time limit.')
     }
     case 'recordFeedback': {
       const rating = boundedNumber(rawInput.rating, 'rating', 1, 5)
@@ -135,6 +168,7 @@ export async function executeTool(name, rawInput, context) {
       const session = await ChatSession.findOne({ _id: idValue(sessionId, 'sessionId'), userId })
       if (!session) throw new Error('Conversation session was not found.')
       const feedback = await Feedback.create({ userId, sessionId: session._id, rating, usefulness, difficultTopics: strings(rawInput.difficultTopics, 'difficultTopics', 20), ...(rawInput.difficultyLevel ? { difficultyLevel: enumValue(rawInput.difficultyLevel, 'difficultyLevel', ['too_easy', 'about_right', 'too_hard']) } : {}), suggestions: text(rawInput.suggestions ?? '', 'suggestions', 1200, false) })
+      await captureFeedbackMemory(userId, feedback)
       return result(feedback, 'Recorded feedback for this session.')
     }
     case 'getSessionHistory': {

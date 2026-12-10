@@ -67,11 +67,11 @@ The frontend runs at `http://localhost:5173` and proxies `/api` to port `5000`. 
 - Users: `POST /api/users`, `GET/PUT /api/users/:id`
 - Plans: `POST /api/plans`, `GET /api/plans/:userId`, `PUT/DELETE /api/plans/:id`
 - Tasks: `POST /api/tasks`, `GET /api/tasks/:userId`, `PUT/DELETE /api/tasks/:id`, `PATCH /api/tasks/:id/complete`
-- Memory: `GET/PUT /api/memory/:userId`
+- Memory: `GET/PUT/DELETE /api/memory/:userId`, `GET /api/memory/:userId/search?q=...`, `GET /api/memory/:userId/history`, `GET /api/memory/:userId/summary`
 - Sessions: `POST /api/sessions`, `GET /api/sessions/:userId`, `GET /api/sessions/details/:sessionId`, `PUT /api/sessions/:id`
 - Feedback: `POST /api/feedback`, `GET /api/feedback/:userId`
 - Activity and safety: `GET /api/agent-logs/:userId`, `GET /api/safety-events/:userId`
-- Agent: `GET /api/agent/status`, `POST /api/agent/sessions`, `GET /api/agent/sessions/:userId`, `GET /api/agent/sessions/:sessionId/details`, `POST /api/agent/sessions/:sessionId/messages`
+- Agent: `GET /api/agent/status`, `GET /api/agent/recommendations/next`, `POST /api/agent/sessions`, `GET /api/agent/sessions/:userId`, `GET /api/agent/sessions/:sessionId/details`, `POST /api/agent/sessions/:sessionId/messages`
 - Demo data: `POST /api/demo/initialize`; `POST /api/demo/reset` requires `{ "confirmation": "RESET_DEMO_DATA" }`.
 
 The frontend initializes the demo workspace, then loads its profile, plans, tasks, memory, session history, feedback, activity logs, and safety events through the API. If the API or database is unavailable, the workspace UI falls back to local synthetic demo data. The agent chat requires the backend and persists conversation messages in `ChatSession`.
@@ -82,9 +82,19 @@ The frontend initializes the demo workspace, then loads its profile, plans, task
 
 The registered tools are `createLearningPlan`, `addStudyTask`, `updateTaskStatus`, `getUserProgress`, `retrieveUserMemory`, `saveUserMemory`, `recommendNextTask`, `recordFeedback`, `getSessionHistory`, and `generateProgressSummary`. Tool actions are recorded in `AgentActionLog`.
 
+## Module 5 plan and task workflow
+
+The assistant planner receives the profile's role goal and skill/time settings, saved memory, recent feedback, completed topics, and current tasks. When enough information is available, it can create a learning plan and staged tasks through the registered tools. Missing target-role details trigger a clarification. The deterministic fallback generates explicitly labeled rule-based tasks from the role and saved focus topics; it avoids topics already marked complete and fits estimated task duration to the daily study window.
+
+The learning plan page also supports creating a plan from user-entered details, adding and editing task title, description, topic, priority, difficulty, duration and status, reopening completed work, and confirming task or plan deletion. Completion timestamps are stored on `StudyTask`. The next-task endpoint considers saved weak topics, recent difficult-topic feedback, completed topics, priority and available minutes, then returns an explanation. Dashboard and plan views refresh progress and the recommendation after task changes.
+
+## Module 6 long-term memory
+
+`AgentMemory` stores the profile goal and level, strengths, weak and completed topics, preferences, feedback summaries, previous recommendations and concise learning observations. Feedback, completed-topic milestones and new recommendations update memory through controlled services; ordinary chat messages are not copied into permanent memory. `AgentMemoryEvent` records changed field names and concise update summaries. The Memory Center supports profile-scoped search, editing, selected-item removal with confirmation, full-memory clearing with backend confirmation, history, and a factual learning-history summary. Credential-like strings are redacted before memory writes. API queries are scoped to the active demo profile.
+
 All user data APIs are currently restricted to synthetic demo profiles while `DEMO_MODE` is enabled outside production. `X-Demo-User-Id` scopes requests and is not authentication. Production disables these demo APIs. Add real authentication and authorization before accessing real user data.
 
-Modules 5–10 are not implemented yet. Personalized multi-stage planning, feedback-driven adaptation, long-term memory policy, session comparison, broader safety controls, real analytics, and hackathon submission materials remain future work.
+Modules 7–10 are not implemented yet. Broader feedback-driven behavior comparisons across sessions, Session 1 vs Session 5 comparison, additional safety controls, real analytics, and hackathon submission materials remain future work.
 
 ## Tests
 

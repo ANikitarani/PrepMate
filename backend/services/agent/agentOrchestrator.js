@@ -56,12 +56,32 @@ function fallbackDecision(message, context, state) {
     }
     state.pendingClarification = ''
     const role = state.targetRole
-    const tasks = /java/i.test(role)
-      ? [['Java fundamentals practice', 'Core Java', 30], ['Object-oriented design exercises', 'OOP', 25], ['Collections and problem solving', 'Collections', 35]]
-      : [['Role fundamentals review', role, 25], ['Practice role-specific interview questions', 'Interview practice', 30], ['Solve one timed technical exercise', 'Technical practice', 35]]
+    const weakTopics = [...(memory.weakTopics || []), ...(context.feedback || []).flatMap((item) => item.difficultTopics || [])]
+    const completed = new Set((memory.completedTopics || []).map((item) => item.toLowerCase()))
+    const topicProgress = new Map()
+    for (const task of context.tasks || []) {
+      const key = String(task.topic).toLowerCase()
+      const progress = topicProgress.get(key) || { total: 0, done: 0 }
+      progress.total += 1
+      if (task.status === 'completed') progress.done += 1
+      topicProgress.set(key, progress)
+    }
+    for (const [topic, progress] of topicProgress) if (progress.total === progress.done) completed.add(topic)
+    const catalog = /java/i.test(role)
+      ? [['Java fundamentals practice', 'Java fundamentals', 25], ['Object-oriented design exercises', 'OOP', 25], ['Collections and problem solving', 'Collections', 30], ['Timed data structures practice', 'Data Structures', 35], ['SQL and DBMS interview review', 'Databases', 25], ['Mock interview practice', 'Interview practice', 30]]
+      : [['Review role fundamentals', 'Fundamentals', 25], ['Practice weak technical topics', weakTopics[0] || 'Technical practice', 25], ['Solve a timed role-specific exercise', 'Technical practice', 30], ['Practice a role-focused interview', 'Interview practice', 25]]
+    for (const weakTopic of [...new Set(weakTopics)].reverse()) {
+      if (!catalog.some(([, topic]) => topic.toLowerCase() === weakTopic.toLowerCase())) catalog.unshift([`${weakTopic} focused practice`, weakTopic, 25])
+    }
+    const remaining = catalog.filter(([, topic]) => !completed.has(topic.toLowerCase()))
+    const uniqueTopics = [...new Map(remaining.map((item) => [item[1].toLowerCase(), item])).values()]
+    const selected = uniqueTopics.sort((a, b) => Number(weakTopics.some((topic) => topic.toLowerCase() === b[1].toLowerCase())) - Number(weakTopics.some((topic) => topic.toLowerCase() === a[1].toLowerCase()))).slice(0, 3)
+    const stages = selected.length ? selected : [['Role-specific mock interview', 'Interview practice', 25]]
+    const focused = [...new Set([...weakTopics, ...(memory.strongTopics || [])])].slice(0, 6)
+    const tasks = stages.map(([title, topic, estimatedDuration]) => [title, topic, Math.max(5, Math.min(estimatedDuration, state.dailyStudyMinutes))])
     return { assistantMessage: '', clarification: null, toolCalls: [
-      { name: 'createLearningPlan', arguments: { title: `${role} placement preparation`, targetRole: role, description: `${state.goal} Current level: ${state.skillLevel}. Daily study time: ${state.dailyStudyMinutes} minutes.` } },
-      ...tasks.map(([title, topic, estimatedDuration]) => ({ name: 'addStudyTask', arguments: { title, topic, estimatedDuration: Math.min(estimatedDuration, state.dailyStudyMinutes), difficulty: state.skillLevel === 'beginner' ? 'Easy' : state.skillLevel === 'advanced' ? 'Hard' : 'Medium', priority: topic.toLowerCase().includes('interview') ? 'High' : 'Medium' } })),
+      { name: 'createLearningPlan', arguments: { title: `${role} placement preparation`, targetRole: role, description: `${state.goal} Current level: ${state.skillLevel}. Daily study time: ${state.dailyStudyMinutes} minutes.${focused.length ? ` Focus and history considered: ${focused.join(', ')}.` : ''}` } },
+      ...tasks.map(([title, topic, estimatedDuration]) => ({ name: 'addStudyTask', arguments: { title, topic, description: `Practice ${topic} with work sized for your ${state.skillLevel} level and ${state.dailyStudyMinutes}-minute daily study window.`, estimatedDuration, difficulty: state.skillLevel === 'beginner' ? 'Easy' : state.skillLevel === 'advanced' ? 'Hard' : 'Medium', priority: weakTopics.some((item) => item.toLowerCase() === topic.toLowerCase()) ? 'High' : 'Medium' } })),
     ] }
   }
   if (/\b(progress|how am i doing|status)\b/.test(lower)) return { assistantMessage: '', clarification: null, toolCalls: [{ name: 'generateProgressSummary', arguments: {} }] }

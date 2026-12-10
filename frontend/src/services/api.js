@@ -53,6 +53,10 @@ export const taskApi = {
 export const memoryApi = {
   get: (userId) => dataOf(api.get(`/memory/${userId}`)),
   update: (userId, payload) => dataOf(api.put(`/memory/${userId}`, payload)),
+  history: (userId) => dataOf(api.get(`/memory/${userId}/history`)),
+  summary: (userId) => dataOf(api.get(`/memory/${userId}/summary`)),
+  search: (userId, query) => dataOf(api.get(`/memory/${userId}/search`, { params: { q: query } })),
+  clear: (userId) => dataOf(api.delete(`/memory/${userId}`, { data: { confirmation: 'CLEAR_AGENT_MEMORY' } })),
 }
 
 export const sessionApi = {
@@ -74,6 +78,7 @@ export const activityApi = {
 
 export const agentApi = {
   status: () => dataOf(api.get('/agent/status')),
+  recommendation: (maxMinutes) => dataOf(api.get('/agent/recommendations/next', { params: maxMinutes ? { maxMinutes } : {} })),
   conversations: (userId) => dataOf(api.get(`/agent/sessions/${userId}`)),
   createConversation: (userId) => dataOf(api.post('/agent/sessions', { userId })),
   getConversation: (sessionId) => dataOf(api.get(`/agent/sessions/${sessionId}/details`)),

@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { parseStructuredResponse } from '../services/agent/llmService.js'
-import { toolDefinitions, validateToolInput } from '../services/agent/toolRegistry.js'
+import { chooseNextTask, toolDefinitions, validateToolInput } from '../services/agent/toolRegistry.js'
 import { __agentTesting } from '../services/agent/agentOrchestrator.js'
+import { scrubMemoryValue } from '../services/memoryService.js'
 
 test('parses Ollama structured output and rejects malformed data', () => {
   assert.deepEqual(parseStructuredResponse('```json\n{"assistantMessage":"Ready","toolCalls":[]}\n```'), { assistantMessage: 'Ready', toolCalls: [] })
@@ -34,4 +35,23 @@ test('deterministic fallback asks for a missing role, then creates personalized 
 test('clarification metadata accepts only known fields', () => {
   assert.deepEqual(__agentTesting.normalizeClarification({ field: 'skillLevel', question: 'What level are you at?' }), { field: 'skillLevel', question: 'What level are you at?' })
   assert.equal(__agentTesting.normalizeClarification({ field: 'executeCode', question: 'Run this?' }), null)
+})
+
+test('next-task ranking favors weak topics, avoids completed topics, and respects time', () => {
+  const tasks = [
+    { _id: '1', title: 'Review basics', topic: 'Java basics', status: 'pending', priority: 'High', estimatedDuration: 20 },
+    { _id: '2', title: 'Practice OOP', topic: 'OOP', status: 'pending', priority: 'Medium', estimatedDuration: 35 },
+    { _id: '3', title: 'Extra OOP practice', topic: 'OOP', status: 'pending', priority: 'High', estimatedDuration: 25 },
+    { _id: '4', title: 'SQL joins', topic: 'SQL', status: 'completed', priority: 'High', estimatedDuration: 15 },
+  ]
+  const recommendation = chooseNextTask(tasks, { weakTopics: ['OOP'], completedTopics: ['Java basics'], maxMinutes: 30 })
+  assert.equal(recommendation.task._id, '3')
+  assert.match(recommendation.reason, /focus area/)
+  assert.equal(chooseNextTask(tasks, { weakTopics: ['OOP'], maxMinutes: 10 }).task, null)
+})
+
+test('memory storage scrubs credential-like values', () => {
+  const memory = scrubMemoryValue({ learningGoal: 'Prepare for backend roles', learningPreferences: ['apiKey=sk-123456789012345678901234'] })
+  assert.equal(memory.learningGoal, 'Prepare for backend roles')
+  assert.doesNotMatch(memory.learningPreferences[0], /sk-123456789012345678901234/)
 })

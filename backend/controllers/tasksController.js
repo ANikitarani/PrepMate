@@ -4,6 +4,7 @@ import ApiError from '../utils/ApiError.js'
 import asyncHandler from '../utils/asyncHandler.js'
 import pick from '../utils/pick.js'
 import { requireDemoOwnedRecord, requireDemoUser, sendData } from '../services/resourceService.js'
+import { captureTaskCompletionMemory } from '../services/memoryService.js'
 
 const writable = ['title', 'description', 'topic', 'difficulty', 'priority', 'estimatedDuration', 'status']
 
@@ -29,6 +30,7 @@ export const updateTask = asyncHandler(async (req, res) => {
   if (task.status === 'completed') task.completedAt ||= new Date()
   else task.completedAt = null
   await task.save()
+  await captureTaskCompletionMemory(task.userId, task)
   return sendData(res, task)
 })
 
@@ -37,6 +39,7 @@ export const completeTask = asyncHandler(async (req, res) => {
   task.status = 'completed'
   task.completedAt ||= new Date()
   await task.save()
+  await captureTaskCompletionMemory(task.userId, task)
   return sendData(res, task)
 })
 

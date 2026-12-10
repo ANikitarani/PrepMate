@@ -6,6 +6,7 @@ import User from '../models/User.js'
 import LearningPlan from '../models/LearningPlan.js'
 import StudyTask from '../models/StudyTask.js'
 import AgentMemory from '../models/AgentMemory.js'
+import AgentMemoryEvent from '../models/AgentMemoryEvent.js'
 import ChatSession from '../models/ChatSession.js'
 import Feedback from '../models/Feedback.js'
 import AgentActionLog from '../models/AgentActionLog.js'
@@ -27,7 +28,7 @@ after(async () => {
   if (createdUserIds.length) {
     const filter = { userId: { $in: createdUserIds } }
     await Promise.all([
-      LearningPlan.deleteMany(filter), StudyTask.deleteMany(filter), AgentMemory.deleteMany(filter),
+      LearningPlan.deleteMany(filter), StudyTask.deleteMany(filter), AgentMemory.deleteMany(filter), AgentMemoryEvent.deleteMany(filter),
       ChatSession.deleteMany(filter), Feedback.deleteMany(filter), AgentActionLog.deleteMany(filter), SafetyEvent.deleteMany(filter),
     ])
     await User.deleteMany({ _id: { $in: createdUserIds } })
@@ -93,6 +94,8 @@ test('health, demo initialization, CRUD, validation, and profile scoping', async
   const secondUser = await request('/users', { method: 'POST', body: { name: 'Second Demo User', email: `module3-second-${Date.now()}@example.test` } })
   const secondUserId = String(secondUser.body.data._id)
   createdUserIds.push(secondUserId)
+  assert.equal((await request(`/memory/${secondUserId}/history`, { scopeId: userId })).status, 403)
+  assert.equal((await request(`/memory/${secondUserId}/search?q=Persisted`, { scopeId: secondUserId })).body.data.length, 0)
 
   const invalidPlan = await request('/plans', { method: 'POST', scopeId: userId, body: { userId, title: '', targetDate: 'not-a-date' } })
   assert.equal(invalidPlan.status, 400)
@@ -122,8 +125,10 @@ test('health, demo initialization, CRUD, validation, and profile scoping', async
 
   const memory = await request(`/memory/${userId}`, { scopeId: userId })
   assert.equal(memory.status, 200)
-  const updatedMemory = await request(`/memory/${userId}`, { method: 'PUT', scopeId: userId, body: { learningGoal: 'Persisted test goal', strongTopics: ['Testing'], preferredLearningStyle: 'practice_first' } })
+  const updatedMemory = await request(`/memory/${userId}`, { method: 'PUT', scopeId: userId, body: { learningGoal: 'Persisted test goal', strongTopics: ['Testing'], weakTopics: ['OOP'], preferredLearningStyle: 'practice_first' } })
   assert.equal(updatedMemory.body.data.learningGoal, 'Persisted test goal')
+  assert.ok((await request(`/memory/${userId}/history`, { scopeId: userId })).body.data.length >= 1)
+  assert.equal((await request(`/memory/${userId}/summary`, { scopeId: userId })).body.data.learningGoal, 'Persisted test goal')
 
   const sessionResponse = await request('/sessions', { method: 'POST', scopeId: userId, body: { userId, title: 'Test session', topicsCovered: ['Testing'], messages: [{ role: 'user', content: 'A synthetic test prompt' }] } })
   assert.equal(sessionResponse.status, 201)
@@ -138,6 +143,11 @@ test('health, demo initialization, CRUD, validation, and profile scoping', async
   const feedback = await request('/feedback', { method: 'POST', scopeId: userId, body: { userId, sessionId, rating: 5, usefulness: 4, difficultTopics: ['Testing'], suggestions: 'Synthetic feedback.' } })
   assert.equal(feedback.status, 201)
   assert.equal((await request(`/feedback/${userId}`, { scopeId: userId })).body.data.length, 1)
+  const feedbackMemory = await request(`/memory/${userId}`, { scopeId: userId })
+  assert.equal(feedbackMemory.body.data.previousFeedback.length, 1)
+  assert.ok(feedbackMemory.body.data.weakTopics.includes('Testing'))
+  assert.ok((await request(`/memory/${userId}/history`, { scopeId: userId })).body.data.length >= 1)
+  assert.ok((await request(`/memory/${userId}/search?q=Testing`, { scopeId: userId })).body.data.length >= 1)
   assert.equal((await request(`/agent-logs/${userId}`, { scopeId: userId })).body.data.length, 0)
   assert.equal((await request(`/safety-events/${userId}`, { scopeId: userId })).body.data.length, 0)
   assert.equal((await request('/demo/reset', { method: 'POST', body: { confirmation: 'wrong' } })).status, 400)
@@ -165,8 +175,20 @@ test('health, demo initialization, CRUD, validation, and profile scoping', async
     assert.equal(planned.body.data.outcomes.filter((outcome) => outcome.success).length, 4)
     assert.equal((await request(`/sessions/details/${sessionId}`, { scopeId: userId })).body.data.messages.length, 4)
     assert.equal((await request(`/plans/${userId}`, { scopeId: userId })).body.data.some((plan) => plan.title === 'Java developer placement preparation'), true)
-    assert.equal((await request(`/tasks/${userId}`, { scopeId: userId })).body.data.length, 3)
-    assert.equal((await request(`/agent-logs/${userId}`, { scopeId: userId })).body.data.length, 6)
+    const generatedTasks = (await request(`/tasks/${userId}`, { scopeId: userId })).body.data
+    assert.equal(generatedTasks.length, 3)
+    const next = await request('/agent/recommendations/next?maxMinutes=30', { scopeId: userId })
+    assert.equal(next.body.data.task.topic, 'OOP')
+    assert.match(next.body.data.explanation, /focus area|saved learning memory/i)
+    const recommendedTaskId = String(next.body.data.task._id)
+    assert.equal((await request(`/tasks/${recommendedTaskId}/complete`, { method: 'PATCH', scopeId: userId })).body.data.status, 'completed')
+    const nextAfterCompletion = await request('/agent/recommendations/next?maxMinutes=30', { scopeId: userId })
+    assert.notEqual(String(nextAfterCompletion.body.data.task._id), recommendedTaskId)
+    assert.equal((await request(`/agent-logs/${userId}`, { scopeId: userId })).body.data.length, 8)
+    assert.equal((await request(`/memory/${userId}`, { method: 'DELETE', scopeId: userId, body: { confirmation: 'wrong' } })).status, 400)
+    assert.equal((await request(`/memory/${userId}`, { method: 'DELETE', scopeId: userId, body: { confirmation: 'CLEAR_AGENT_MEMORY' } })).status, 200)
+    assert.equal((await request(`/memory/${userId}`, { scopeId: userId })).body.data, null)
+    assert.equal((await request(`/memory/${userId}/history`, { scopeId: userId })).body.data[0].operation, 'deleted')
   } finally {
     if (originalOllamaModel === undefined) delete process.env.OLLAMA_MODEL
     else process.env.OLLAMA_MODEL = originalOllamaModel

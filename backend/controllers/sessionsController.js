@@ -4,6 +4,7 @@ import ApiError from '../utils/ApiError.js'
 import asyncHandler from '../utils/asyncHandler.js'
 import pick from '../utils/pick.js'
 import { requireDemoOwnedRecord, requireDemoUser, sendData } from '../services/resourceService.js'
+import { captureFeedbackMemory } from '../services/memoryService.js'
 
 const sessionWritable = ['title', 'messages', 'topicsCovered', 'status', 'tasksCompleted']
 const feedbackWritable = ['rating', 'usefulness', 'difficultTopics', 'difficultyLevel', 'suggestions']
@@ -42,6 +43,7 @@ export const createFeedback = asyncHandler(async (req, res) => {
   const session = await ChatSession.findOne({ _id: req.body.sessionId, userId: req.body.userId })
   if (!session) throw new ApiError(404, 'Session was not found for this demo profile.')
   const feedback = await Feedback.create(pick(req.body, ['userId', 'sessionId', ...feedbackWritable]))
+  await captureFeedbackMemory(req.body.userId, feedback)
   return sendData(res, feedback, 201)
 })
 

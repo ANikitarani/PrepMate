@@ -67,7 +67,11 @@ export const sessionIdParamRules = [objectIdParam('sessionId')]
 export const updateMemoryRules = [
   objectIdParam('userId'), string('learningGoal', { max: 500 }),
   ...stringArray('strongTopics'), ...stringArray('weakTopics'), ...stringArray('completedTopics'), ...stringArray('learningPreferences'),
+  enumValue('currentSkillLevel', ['beginner', 'intermediate', 'advanced']),
   enumValue('preferredLearningStyle', ['examples_first', 'visual', 'reading', 'practice_first', 'mixed']),
+  body('observations').optional({ nullable: true }).isArray({ max: 20 }),
+  body('observations.*.topic').optional({ nullable: true }).isString().trim().isLength({ max: 100 }),
+  body('observations.*.observation').isString().trim().isLength({ min: 1, max: 500 }),
 ]
 
 export const createSessionRules = [

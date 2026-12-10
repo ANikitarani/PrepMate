@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { Bot, Clock3, PanelLeftClose, Plus, Sparkles } from 'lucide-react'
 import { ChatInput, ChatMessage } from '../components/Chat.jsx'
 import { EmptyState, LoadingState, PageHeader } from '../components/ui.jsx'
@@ -9,7 +10,8 @@ const prompts = ['I want to prepare for placements.', 'What should I study next?
 const toMessages = (items = []) => items.map((item) => ({ role: item.role, text: item.content, createdAt: item.createdAt }))
 
 export default function AssistantPage() {
-  const { user, source, notify } = useWorkspace()
+  const location = useLocation()
+  const { user, source, notify, refreshWorkspaceData } = useWorkspace()
   const [conversations, setConversations] = useState([])
   const [activeId, setActiveId] = useState('')
   const [messages, setMessages] = useState([])
@@ -36,18 +38,18 @@ export default function AssistantPage() {
       const [status, list] = await Promise.all([agentApi.status(), agentApi.conversations(user._id)])
       setRuntime(status)
       setConversations(list)
-      if (list.length) await loadConversation(list[0])
-      else {
+      if (location.state?.startNew || !list.length) {
         const created = await agentApi.createConversation(user._id)
-        setConversations([created])
+        setConversations((items) => [created, ...items])
         await loadConversation(created)
-      }
+      } else await loadConversation(list[0])
     } catch (error) {
       setPageError(error.response?.data?.message || 'Could not connect to the agent API.')
     } finally { setLoading(false) }
-  }, [loadConversation, source, user?._id])
+  }, [loadConversation, location.state?.startNew, source, user?._id])
 
   useEffect(() => { void initialize() }, [initialize])
+  useEffect(() => { if (location.state?.prompt) setInput(location.state.prompt) }, [location.state?.prompt])
 
   const startConversation = async () => {
     if (!user?._id || source !== 'backend' || busy) return
@@ -82,6 +84,7 @@ export default function AssistantPage() {
       setLatestStatuses(result.statuses || [])
       setRuntime((current) => ({ ...current, provider: result.mode === 'ollama' ? 'ollama' : 'deterministic-fallback', ollama: result.ollama }))
       setConversations((items) => [updated, ...items.filter((item) => String(item._id) !== String(updated._id))])
+      if (result.outcomes?.some((outcome) => outcome.success && ['createLearningPlan', 'addStudyTask', 'updateTaskStatus', 'saveUserMemory', 'recordFeedback'].includes(outcome.tool))) await refreshWorkspaceData()
     } catch (error) {
       setMessages((items) => [...items, { role: 'assistant', text: error.response?.data?.message || 'The agent request failed. Your message may not have been saved; try again after checking the connection.', error: true }])
     } finally { setBusy(false) }
