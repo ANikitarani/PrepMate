@@ -9,6 +9,7 @@ import sessionsRoutes from './sessionsRoutes.js'
 import feedbackRoutes from './feedbackRoutes.js'
 import activityRoutes from './activityRoutes.js'
 import demoRoutes from './demoRoutes.js'
+import agentRoutes from './agentRoutes.js'
 
 const router = Router()
 
@@ -16,6 +17,7 @@ router.get('/', getApiInfo)
 router.get('/health', getHealth)
 router.use(requireDemoMode, requireDatabase, requireDemoScope)
 router.use('/demo', demoRoutes)
+router.use('/agent', agentRoutes)
 router.use('/users', usersRoutes)
 router.use('/plans', plansRoutes)
 router.use('/tasks', tasksRoutes)

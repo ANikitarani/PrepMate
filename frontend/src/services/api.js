@@ -72,4 +72,12 @@ export const activityApi = {
   safetyEvents: (userId) => dataOf(api.get(`/safety-events/${userId}`)),
 }
 
+export const agentApi = {
+  status: () => dataOf(api.get('/agent/status')),
+  conversations: (userId) => dataOf(api.get(`/agent/sessions/${userId}`)),
+  createConversation: (userId) => dataOf(api.post('/agent/sessions', { userId })),
+  getConversation: (sessionId) => dataOf(api.get(`/agent/sessions/${sessionId}/details`)),
+  sendMessage: (sessionId, message) => dataOf(api.post(`/agent/sessions/${sessionId}/messages`, { message }, { timeout: 120000 })),
+}
+
 export default api

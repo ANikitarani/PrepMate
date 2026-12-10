@@ -145,4 +145,30 @@ test('health, demo initialization, CRUD, validation, and profile scoping', async
   assert.equal((await request(`/plans/${planId}`, { method: 'DELETE', scopeId: userId })).status, 200)
   const afterCascade = await request(`/tasks/${userId}`, { scopeId: userId })
   assert.equal(afterCascade.body.data.some((task) => String(task._id) === String(secondTask.body.data._id)), false)
+
+  const originalOllamaModel = process.env.OLLAMA_MODEL
+  process.env.OLLAMA_MODEL = ''
+  try {
+    const runtime = await request('/agent/status', { scopeId: userId })
+    assert.equal(runtime.status, 200)
+    assert.equal(runtime.body.data.provider, 'deterministic-fallback')
+    const conversation = await request('/agent/sessions', { method: 'POST', scopeId: userId, body: { userId } })
+    assert.equal(conversation.status, 201)
+    const sessionId = String(conversation.body.data._id)
+    const clarification = await request(`/agent/sessions/${sessionId}/messages`, { method: 'POST', scopeId: userId, body: { message: 'I want to prepare for placements.' } })
+    assert.equal(clarification.status, 200)
+    assert.equal(clarification.body.data.clarification.field, 'targetRole')
+    assert.equal(clarification.body.data.outcomes.length, 0)
+    const planned = await request(`/agent/sessions/${sessionId}/messages`, { method: 'POST', scopeId: userId, body: { message: 'Java developer' } })
+    assert.equal(planned.status, 200)
+    assert.equal(planned.body.data.mode, 'deterministic')
+    assert.equal(planned.body.data.outcomes.filter((outcome) => outcome.success).length, 4)
+    assert.equal((await request(`/sessions/details/${sessionId}`, { scopeId: userId })).body.data.messages.length, 4)
+    assert.equal((await request(`/plans/${userId}`, { scopeId: userId })).body.data.some((plan) => plan.title === 'Java developer placement preparation'), true)
+    assert.equal((await request(`/tasks/${userId}`, { scopeId: userId })).body.data.length, 3)
+    assert.equal((await request(`/agent-logs/${userId}`, { scopeId: userId })).body.data.length, 6)
+  } finally {
+    if (originalOllamaModel === undefined) delete process.env.OLLAMA_MODEL
+    else process.env.OLLAMA_MODEL = originalOllamaModel
+  }
 })

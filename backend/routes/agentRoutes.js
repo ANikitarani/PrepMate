@@ -1,0 +1,15 @@
+import { Router } from 'express'
+import { body, param } from 'express-validator'
+import { createConversation, getAgentConversation, getAgentStatus, listConversations, sendAgentMessage } from '../controllers/agentController.js'
+import validateRequest from '../middleware/validateRequest.js'
+import { userIdParamRules } from '../middleware/validators.js'
+
+const router = Router()
+
+router.get('/status', getAgentStatus)
+router.post('/sessions', [body('userId').isMongoId()], validateRequest, createConversation)
+router.get('/sessions/:userId', userIdParamRules, validateRequest, listConversations)
+router.get('/sessions/:sessionId/details', [param('sessionId').isMongoId()], validateRequest, getAgentConversation)
+router.post('/sessions/:sessionId/messages', [param('sessionId').isMongoId(), body('message').isString().trim().isLength({ min: 1, max: 5000 })], validateRequest, sendAgentMessage)
+
+export default router
