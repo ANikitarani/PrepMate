@@ -1,41 +1,33 @@
 # PrepMate AI
 
-PrepMate AI is a personal placement preparation agent that helps students prepare with more clarity and confidence. This repository contains Module 1: the application foundation and service connection for the Vlinder **Beyond the Chat Box** AI Agent Hackathon.
+PrepMate AI is a personal AI placement preparation agent for the Vlinder AI Agent Hackathon, Track 2: Sidekick. This repository currently includes the frontend dashboard and Module 3 backend foundation with MongoDB-backed, synthetic demo data. AI orchestration is not implemented.
 
-## Selected hackathon track
+## Stack
 
-Beyond the Chat Box — Personal AI Placement Preparation Agent.
+- **Frontend:** React, Vite, JavaScript, Tailwind CSS, React Router, Axios, Lucide React, Recharts
+- **Backend:** Node.js, Express, Mongoose, MongoDB, dotenv, CORS, express-validator
 
-## Technology stack
-
-- **Frontend:** React, Vite, JavaScript, Tailwind CSS, React Router, Axios, Lucide React
-- **Backend:** Node.js, Express, MongoDB, Mongoose, dotenv, CORS
-- **Development:** concurrently, nodemon
-
-## Project structure
+## Structure
 
 ```text
 aihack/
-├── frontend/
-│   ├── public/
-│   └── src/ (components, pages, layouts, services, hooks, context, assets)
+├── frontend/          # React application and API client
 ├── backend/
-│   ├── config/
-│   ├── controllers/
-│   ├── middleware/
-│   ├── models/
-│   ├── routes/
-│   ├── services/
-│   └── utils/
-├── .gitignore
-├── package.json
+│   ├── config/         # MongoDB connection
+│   ├── controllers/    # HTTP handlers
+│   ├── middleware/     # Demo scope, validation, error handling
+│   ├── models/         # Mongoose schemas
+│   ├── routes/         # REST API routes
+│   ├── services/       # Demo initialization and data helpers
+│   └── test/           # Node test runner API integration suite
+├── package.json        # Root development scripts
 └── README.md
 ```
 
 ## Prerequisites
 
 - Node.js 20 or newer and npm
-- MongoDB is optional for the initial health endpoint; install/run it to enable database connectivity
+- MongoDB, either local or a reachable hosted deployment
 
 ## Install
 
@@ -47,38 +39,56 @@ npm --prefix frontend install
 npm --prefix backend install
 ```
 
-## Environment setup
+## Environment
 
-Copy `backend/.env.example` to `backend/.env` and adjust values if needed:
+Copy `backend/.env.example` to `backend/.env` and provide your own MongoDB URI:
 
 ```env
 PORT=5000
 MONGODB_URI=mongodb://127.0.0.1:27017/prepmate
 CLIENT_URL=http://localhost:5173
+DEMO_MODE=true
 ```
 
-The backend starts even if MongoDB is unavailable. It logs a clear connection error, while the health API remains available.
+Never commit `backend/.env`. The health endpoint remains available if MongoDB is offline; data APIs return `503` until the database is connected.
 
-## Run the application
+## Run
 
-Run both applications from the root:
+Run both apps from the project root:
 
 ```bash
 npm run dev
 ```
 
-Or run them separately in two terminals:
+Or start them in separate terminals:
 
 ```bash
 npm run dev:frontend
 npm run dev:backend
 ```
 
-The Vite development server runs at `http://localhost:5173` and proxies `/api` requests to the backend on port `5000`. If port `5000` is already in use, set `BACKEND_PORT` for the frontend process to match the port used by the backend.
+The frontend runs at `http://localhost:5173` and proxies `/api` to port `5000`. CORS allows the configured `CLIENT_URL` origin.
 
-## API
+## API overview
 
-- `GET /api` — basic API information
-- `GET /api/health` — returns `{ "success": true, "message": "PrepMate AI backend is running" }`
+- `GET /api` and `GET /api/health` provide API and backend/database status.
+- Users: `POST /api/users`, `GET/PUT /api/users/:id`
+- Plans: `POST /api/plans`, `GET /api/plans/:userId`, `PUT/DELETE /api/plans/:id`
+- Tasks: `POST /api/tasks`, `GET /api/tasks/:userId`, `PUT/DELETE /api/tasks/:id`, `PATCH /api/tasks/:id/complete`
+- Memory: `GET/PUT /api/memory/:userId`
+- Sessions: `POST /api/sessions`, `GET /api/sessions/:userId`, `GET /api/sessions/details/:sessionId`, `PUT /api/sessions/:id`
+- Feedback: `POST /api/feedback`, `GET /api/feedback/:userId`
+- Activity and safety: `GET /api/agent-logs/:userId`, `GET /api/safety-events/:userId`
+- Demo data: `POST /api/demo/initialize`; `POST /api/demo/reset` requires `{ "confirmation": "RESET_DEMO_DATA" }`.
 
-The welcome page checks `/api/health` and displays the backend connection status.
+Data APIs are restricted to synthetic demo profiles while `DEMO_MODE` is enabled outside production. The `X-Demo-User-Id` header scopes requests to the active demo profile and helps prevent accidental cross-profile access; it is not authentication. Production disables these demo APIs. Add real authentication and authorization before storing or accessing real user data.
+
+The frontend initializes the demo workspace, then loads its profile, plans, tasks, memory, session history, feedback, activity logs, and safety events through the API. If the API or database is unavailable, the UI clearly falls back to local synthetic demo data. The study assistant remains a non-persistent demo and does not call an AI service.
+
+## Tests
+
+Run the backend integration suite against the MongoDB connection in `backend/.env`:
+
+```bash
+npm --prefix backend test
+```

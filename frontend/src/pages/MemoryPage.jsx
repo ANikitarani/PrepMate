@@ -1,0 +1,21 @@
+import { useState } from 'react'
+import { BookOpen, Clock3, Focus, MessageSquareText, Pencil, Plus, Sparkles, Target, Trash2 } from 'lucide-react'
+import { ConfirmationDialog, PageHeader } from '../components/ui.jsx'
+import { useWorkspace } from '../context/WorkspaceContext.jsx'
+
+const icons = { target: Target, sparkles: Sparkles, focus: Focus, book: BookOpen, message: MessageSquareText, clock: Clock3 }
+
+export default function MemoryPage() {
+  const { memoryItems, source, saveMemoryItem, addMemoryItem, removeMemoryItem } = useWorkspace()
+  const [editing, setEditing] = useState(null)
+  const [draft, setDraft] = useState('')
+  const [removeId, setRemoveId] = useState(null)
+  const save = async (item) => { await saveMemoryItem(item, draft); setEditing(null) }
+  return <>
+    <PageHeader eyebrow={source === 'backend' ? 'Saved to your demo workspace' : 'Local demo memory'} title="Memory center" description="A transparent view of the preferences and context used to personalize your preparation." action={<button onClick={() => void addMemoryItem()} className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-indigo-700"><Plus size={15} /> Add memory</button>} />
+    <div className="mb-5 flex gap-3 rounded-2xl border border-indigo-100 bg-indigo-50/70 p-4"><span className="grid size-9 shrink-0 place-items-center rounded-xl bg-white text-indigo-600"><Sparkles size={17} /></span><p className="text-xs leading-5 text-indigo-900"><strong>Memory, made visible.</strong> These demo notes show the context used to tailor your preparation. Edits are {source === 'backend' ? 'saved to the synthetic demo profile.' : 'kept in this local demo session.'}</p></div>
+    {memoryItems.length ? <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{memoryItems.map((item) => { const Icon = icons[item.icon] || Sparkles; return <article key={item.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-[0_3px_16px_rgba(28,39,73,.035)] transition hover:-translate-y-0.5 hover:shadow-md"><div className="flex items-start justify-between"><span className="grid size-10 place-items-center rounded-xl bg-indigo-50 text-indigo-600"><Icon size={18} /></span><div className="flex gap-1"><button onClick={() => { setEditing(item.id); setDraft(item.detail) }} aria-label={`Edit ${item.title}`} className="grid size-8 place-items-center rounded-lg text-slate-400 hover:bg-indigo-50 hover:text-indigo-600"><Pencil size={14} /></button><button onClick={() => setRemoveId(item.id)} aria-label={`Delete ${item.title}`} className="grid size-8 place-items-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Trash2 size={14} /></button></div></div><p className="mt-4 text-[9px] font-bold uppercase tracking-[.16em] text-indigo-500">{item.type}</p><h2 className="mt-1.5 text-sm font-bold text-slate-800">{item.title}</h2>{editing === item.id ? <div className="mt-3"><textarea value={draft} onChange={(event) => setDraft(event.target.value)} rows={3} className="w-full rounded-xl border border-indigo-200 p-3 text-xs leading-5 outline-none focus:ring-2 focus:ring-indigo-100" /><div className="mt-2 flex justify-end gap-2"><button onClick={() => setEditing(null)} className="rounded-lg px-3 py-1.5 text-[10px] font-semibold text-slate-500">Cancel</button><button onClick={() => void save(item)} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-[10px] font-semibold text-white">Save memory</button></div></div> : <p className="mt-2 text-xs leading-5 text-slate-500">{item.detail}</p>}</article> })}</div> : <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-sm text-slate-500">No saved memory yet. Add a preference to begin.</div>}
+    <ConfirmationDialog open={removeId !== null} title="Remove this memory?" description="This will remove the selected item from the synthetic demo profile." confirmLabel="Remove memory" destructive onCancel={() => setRemoveId(null)} onConfirm={async () => { const item = memoryItems.find((entry) => entry.id === removeId); if (item) await removeMemoryItem(item); setRemoveId(null) }} />
+    <p className="mt-5 text-center text-[10px] text-slate-400">Demo profile data · No production user data is accessed.</p>
+  </>
+}

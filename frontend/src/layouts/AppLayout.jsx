@@ -1,27 +1,13 @@
-import { ArrowUpRight, Sparkles } from 'lucide-react'
-import { NavLink, Outlet } from 'react-router-dom'
-
-const navClass = ({ isActive }) =>
-  `rounded-full px-4 py-2 text-sm font-medium transition ${isActive ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-950'}`
+import { useState } from 'react'
+import { Outlet } from 'react-router-dom'
+import Navbar from '../components/Navbar.jsx'
+import Sidebar from '../components/Sidebar.jsx'
+import { LoadingState } from '../components/ui.jsx'
+import { useWorkspace } from '../context/WorkspaceContext.jsx'
 
 export default function AppLayout() {
-  return (
-    <div className="min-h-screen bg-[#f7f8fc]">
-      <header className="sticky top-0 z-10 border-b border-slate-200/80 bg-white/90 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4 sm:px-8">
-          <NavLink to="/" className="flex items-center gap-3" aria-label="PrepMate AI home">
-            <span className="grid size-10 place-items-center rounded-2xl bg-indigo-600 text-white shadow-lg shadow-indigo-200"><Sparkles size={20} /></span>
-            <span className="text-lg font-bold tracking-tight text-slate-900">PrepMate<span className="text-indigo-600"> AI</span></span>
-          </NavLink>
-          <nav className="flex items-center gap-1 sm:gap-2" aria-label="Main navigation">
-            <NavLink to="/" end className={navClass}>Home</NavLink>
-            <NavLink to="/dashboard" className={navClass}>Dashboard</NavLink>
-          </nav>
-          <a href="https://github.com/ANikitarani/PrepMate" target="_blank" rel="noreferrer" className="hidden items-center gap-1 text-sm font-semibold text-slate-600 hover:text-indigo-700 sm:flex">Project <ArrowUpRight size={15} /></a>
-        </div>
-      </header>
-      <main><Outlet /></main>
-      <footer className="mx-auto max-w-7xl px-5 py-8 text-center text-xs text-slate-400 sm:px-8">© {new Date().getFullYear()} PrepMate AI · Built for your next opportunity</footer>
-    </div>
-  )
+  const [collapsed, setCollapsed] = useState(false)
+  const [mobileOpen, setMobileOpen] = useState(false)
+  const { loading, source, error, toast, dismissToast } = useWorkspace()
+  return <div className="min-h-screen bg-[#f5f6fa] text-slate-800"><div className="flex min-h-screen"><Sidebar collapsed={collapsed} onToggle={() => setCollapsed((value) => !value)} mobileOpen={mobileOpen} onClose={() => setMobileOpen(false)} /><div className="min-w-0 flex-1"><Navbar onMenu={() => setMobileOpen(true)} /><main className="mx-auto max-w-[1500px] px-4 py-6 sm:px-7 sm:py-8 lg:px-9">{source === 'local-demo' && !loading && <div className="mb-5 flex flex-col justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 sm:flex-row sm:items-center"><p className="text-xs leading-5 text-amber-900"><strong>Local demo mode.</strong> {error || 'Showing synthetic sample data because the backend is unavailable.'}</p><button onClick={() => window.location.reload()} className="self-start text-[10px] font-bold text-amber-800 underline sm:self-auto">Retry connection</button></div>}{loading ? <LoadingState label="Loading your demo workspace…" /> : <Outlet />}</main></div></div>{toast && <div role="status" aria-live="polite" className={`fixed bottom-5 right-5 z-[80] flex max-w-[calc(100vw-2rem)] items-center gap-3 rounded-xl px-4 py-3 text-xs font-semibold text-white shadow-xl ${toast.kind === 'error' ? 'bg-rose-600' : 'bg-slate-900'}`}>{toast.message}<button onClick={dismissToast} className="ml-2 text-white/70 hover:text-white" aria-label="Dismiss notification">×</button></div>}</div>
 }

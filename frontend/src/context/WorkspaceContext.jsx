@@ -1,0 +1,250 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { activities as localActivities, memoryItems as localMemories, sessions as localSessions, tasks as localTasks } from '../data/demoData.js'
+import { activityApi, demoApi, feedbackApi, getHealth, memoryApi, planApi, sessionApi, taskApi, userApi } from '../services/api.js'
+
+const WorkspaceContext = createContext(null)
+
+const localUser = { _id: null, name: 'Anika Rao', email: 'anika.rao@example.com', learningGoal: 'Software Engineer · Product teams', currentSkillLevel: 'intermediate', dailyStudyGoal: 90, isDemo: true }
+const localPlan = { _id: 'local-plan', title: 'Software Engineer placement preparation', targetRole: 'Software Engineer', status: 'active', description: 'A focused roadmap across technical fundamentals, communication, and interview practice.' }
+const localMemory = {
+  learningGoal: 'Targeting product-focused entry-level roles by March 2027.',
+  strongTopics: ['Behavioral interviews'], weakTopics: ['System design foundations'],
+  preferredLearningStyle: 'examples_first', completedTopics: ['Arrays', 'REST APIs'],
+  learningPreferences: ['Short worked examples before deeper explanations', '20–35 minute study blocks', 'Pause to check edge cases before coding.', 'Review system design fundamentals with a timed mock.'],
+}
+
+function fallbackData() {
+  return {
+    user: { ...localUser }, plans: [{ ...localPlan }],
+    tasks: localTasks.map((task) => ({ ...task, _id: `local-task-${task.id}`, id: `local-task-${task.id}`, learningPlanId: localPlan._id, estimatedDuration: Number.parseInt(task.duration, 10), status: task.done ? 'completed' : 'pending' })),
+    memory: { ...localMemory, strongTopics: [...localMemory.strongTopics], weakTopics: [...localMemory.weakTopics], completedTopics: [...localMemory.completedTopics], learningPreferences: [...localMemory.learningPreferences] },
+    sessions: localSessions.map((session) => ({ ...session, _id: `local-session-${session.number}`, sessionNumber: session.number, topicsCovered: session.topics, tasksCompleted: session.completed, status: 'completed', createdAt: new Date(2026, 9, 12 + (session.number - 1) * 4).toISOString(), messages: [{ content: session.feedback }, { content: session.recommendation }] })),
+    feedback: [],
+    activities: localActivities.map((activity) => ({ ...activity, _id: `local-log-${activity.id}`, toolName: activity.tool, resultSummary: activity.result, timestamp: new Date().toISOString(), status: activity.status === 'In review' ? 'in_review' : 'completed' })),
+    safetyEvents: [],
+  }
+}
+
+function formatDate(value) {
+  if (!value) return 'Date not recorded'
+  return new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(value))
+}
+
+function makeMemoryItems(memory, feedback = []) {
+  if (!memory) return localMemories
+  const items = []
+  if (memory.learningGoal) items.push({ id: 'learningGoal', type: 'Learning goal', title: 'Software Engineer placement', detail: memory.learningGoal, icon: 'target', memoryField: 'learningGoal' })
+  memory.strongTopics?.forEach((topic, index) => items.push({ id: `strongTopics-${index}`, type: 'Strong topic', title: topic, detail: 'A topic to keep building on with regular practice.', icon: 'sparkles', memoryField: 'strongTopics', index }))
+  memory.weakTopics?.forEach((topic, index) => items.push({ id: `weakTopics-${index}`, type: 'Focus area', title: topic, detail: 'Break this topic into smaller ideas and practice with examples.', icon: 'focus', memoryField: 'weakTopics', index }))
+  memory.completedTopics?.forEach((topic, index) => items.push({ id: `completedTopics-${index}`, type: 'Completed topic', title: topic, detail: 'Marked as covered in your learning journey.', icon: 'book', memoryField: 'completedTopics', index }))
+  memory.learningPreferences?.forEach((detail, index) => {
+    const labels = [
+      ['Learning preference', 'Examples first', 'book'],
+      ['Learning preference', 'Study rhythm', 'clock'],
+      ['Previous feedback', 'Explain your edge cases', 'message'],
+      ['Agent recommendation', 'A focused next step', 'sparkles'],
+    ]
+    const [type, title, icon] = labels[index] || ['Learning preference', `Preference ${index + 1}`, 'book']
+    items.push({ id: `learningPreferences-${index}`, type, title, detail, icon, memoryField: 'learningPreferences', index })
+  })
+  if (feedback[0]?.suggestions && !items.some((item) => item.type === 'Previous feedback')) {
+    items.push({ id: `feedback-${feedback[0]._id}`, type: 'Previous feedback', title: 'Recent session feedback', detail: feedback[0].suggestions, icon: 'message', memoryField: 'learningPreferences', index: memory.learningPreferences?.length || 0 })
+  }
+  return items
+}
+
+function normalizeData({ user, plans, tasks, memory, sessions, feedback, activities, safetyEvents }) {
+  const feedbackBySession = new Map(feedback.map((item) => [String(item.sessionId), item]))
+  return {
+    user,
+    plans,
+    tasks: tasks.map((task) => ({ ...task, id: task._id, duration: `${task.estimatedDuration} min`, done: task.status === 'completed' })),
+    memory,
+    sessions: sessions.map((session) => {
+      const sessionFeedback = feedbackBySession.get(String(session._id))
+      const assistantMessages = session.messages?.filter((message) => message.role === 'assistant') || []
+      return { ...session, date: formatDate(session.createdAt), topics: session.topicsCovered, completed: session.tasksCompleted || 0, feedback: sessionFeedback?.suggestions || assistantMessages[0]?.content || 'No feedback recorded yet.', recommendation: assistantMessages[1]?.content || 'Keep practicing a little at a time.' }
+    }),
+    feedback,
+    activities: activities.map((item) => ({ ...item, id: item._id, tool: item.toolName, result: item.resultSummary, time: new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(item.timestamp)), status: item.status === 'in_review' ? 'In review' : item.status === 'failed' ? 'Failed' : 'Completed' })),
+    safetyEvents,
+  }
+}
+
+export function WorkspaceProvider({ children }) {
+  const [data, setData] = useState(() => fallbackData())
+  const [source, setSource] = useState('local-demo')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [toast, setToast] = useState(null)
+
+  const notify = useCallback((message, kind = 'success') => {
+    setToast({ message, kind })
+    window.clearTimeout(notify.timer)
+    notify.timer = window.setTimeout(() => setToast(null), 3200)
+  }, [])
+
+  const loadRemote = useCallback(async (userId) => {
+    const [user, plans, tasks, memory, sessions, feedback, activities, safetyEvents] = await Promise.all([
+      userApi.get(userId), planApi.list(userId), taskApi.list(userId), memoryApi.get(userId),
+      sessionApi.list(userId), feedbackApi.list(userId), activityApi.logs(userId), activityApi.safetyEvents(userId),
+    ])
+    const workspace = normalizeData({ user, plans, tasks, memory, sessions, feedback, activities, safetyEvents })
+    setData(workspace)
+    setSource('backend')
+    return workspace
+  }, [])
+
+  const refresh = useCallback(async () => {
+    setLoading(true)
+    try {
+      const seed = await demoApi.initialize()
+      window.sessionStorage.setItem('prepmate-demo-user-id', seed.user._id)
+      await loadRemote(seed.user._id)
+      setError('')
+    } catch (requestError) {
+      setData(fallbackData())
+      setSource('local-demo')
+      setError(requestError.response?.data?.message || 'Backend data is unavailable; showing local synthetic demo data.')
+    } finally {
+      setLoading(false)
+    }
+  }, [loadRemote])
+
+  useEffect(() => { void refresh() }, [refresh])
+
+  const persistTask = useCallback(async (id, changes) => {
+    const previous = data.tasks
+    const next = previous.map((task) => task.id === id || task._id === id ? { ...task, ...changes, done: (changes.status ?? task.status) === 'completed' } : task)
+    setData((current) => ({ ...current, tasks: next }))
+    try {
+      if (source === 'backend') {
+        const record = previous.find((task) => task.id === id || task._id === id)
+        const updated = changes.status === 'completed' ? await taskApi.complete(id) : await taskApi.update(id, changes)
+        setData((current) => ({ ...current, tasks: current.tasks.map((task) => task.id === id ? { ...updated, id: updated._id, duration: `${updated.estimatedDuration} min`, done: updated.status === 'completed' } : task) }))
+      }
+      notify(changes.status === 'completed' ? 'Task marked complete.' : 'Task updated.')
+    } catch (requestError) {
+      setData((current) => ({ ...current, tasks: previous }))
+      notify(requestError.response?.data?.message || 'Could not save this task.', 'error')
+    }
+  }, [data.tasks, notify, source])
+
+  const createTask = useCallback(async (payload) => {
+    try {
+      if (source === 'backend') {
+        const task = await taskApi.create(payload)
+        setData((current) => ({ ...current, tasks: [...current.tasks, { ...task, id: task._id, duration: `${task.estimatedDuration} min`, done: task.status === 'completed' }] }))
+      } else {
+        const id = `local-task-${Date.now()}`
+        const task = { ...payload, _id: id, id, duration: `${payload.estimatedDuration} min`, done: false }
+        setData((current) => ({ ...current, tasks: [...current.tasks, task] }))
+      }
+      notify('Study task added.')
+      return true
+    } catch (requestError) { notify(requestError.response?.data?.message || 'Could not add the task.', 'error'); return false }
+  }, [notify, source])
+
+  const deleteTask = useCallback(async (id) => {
+    try {
+      if (source === 'backend') await taskApi.remove(id)
+      setData((current) => ({ ...current, tasks: current.tasks.filter((task) => task.id !== id) }))
+      notify('Study task deleted.')
+    } catch (requestError) { notify(requestError.response?.data?.message || 'Could not delete the task.', 'error') }
+  }, [notify, source])
+
+  const saveMemoryItem = useCallback(async (item, detail) => {
+    const current = data.memory || { ...localMemory }
+    const updated = { ...current }
+    if (item.memoryField === 'learningGoal') updated.learningGoal = detail
+    else {
+      const values = [...(updated[item.memoryField] || [])]
+      if (item.index >= values.length) values.push(detail)
+      else values[item.index] = detail
+      updated[item.memoryField] = values
+    }
+    try {
+      const saved = source === 'backend' ? await memoryApi.update(data.user._id, updated) : updated
+      setData((previous) => ({ ...previous, memory: saved }))
+      notify('Memory updated.')
+    } catch (requestError) { notify(requestError.response?.data?.message || 'Could not update memory.', 'error') }
+  }, [data.memory, data.user?._id, notify, source])
+
+  const removeMemoryItem = useCallback(async (item) => {
+    const current = data.memory || { ...localMemory }
+    const updated = { ...current }
+    if (item.memoryField === 'learningGoal') updated.learningGoal = ''
+    else updated[item.memoryField] = (updated[item.memoryField] || []).filter((_value, index) => index !== item.index)
+    try {
+      const saved = source === 'backend' ? await memoryApi.update(data.user._id, updated) : updated
+      setData((previous) => ({ ...previous, memory: saved }))
+      notify('Memory removed.')
+    } catch (requestError) { notify(requestError.response?.data?.message || 'Could not remove memory.', 'error') }
+  }, [data.memory, data.user?._id, notify, source])
+
+  const addMemoryItem = useCallback(async () => {
+    const current = data.memory || { ...localMemory }
+    const updated = { ...current, learningPreferences: [...(current.learningPreferences || []), 'Add a learning preference.'] }
+    try {
+      const saved = source === 'backend' ? await memoryApi.update(data.user._id, updated) : updated
+      setData((previous) => ({ ...previous, memory: saved }))
+      notify('Memory added.')
+    } catch (requestError) { notify(requestError.response?.data?.message || 'Could not add memory.', 'error') }
+  }, [data.memory, data.user?._id, notify, source])
+
+  const saveProfile = useCallback(async (payload) => {
+    try {
+      const user = source === 'backend' ? await userApi.update(data.user._id, payload) : { ...data.user, ...payload }
+      setData((current) => ({ ...current, user }))
+      notify('Profile saved.')
+      return true
+    } catch (requestError) { notify(requestError.response?.data?.message || 'Could not save profile.', 'error'); return false }
+  }, [data.user?._id, notify, source])
+
+  const createPlan = useCallback(async (payload) => {
+    try {
+      const plan = source === 'backend' ? await planApi.create(payload) : { ...payload, _id: `local-plan-${Date.now()}` }
+      setData((current) => ({ ...current, plans: [...current.plans, plan] }))
+      notify('Learning plan created.')
+      return plan
+    } catch (requestError) { notify(requestError.response?.data?.message || 'Could not create plan.', 'error'); return null }
+  }, [notify, source])
+
+  const updatePlan = useCallback(async (id, changes) => {
+    try {
+      const plan = source === 'backend' ? await planApi.update(id, changes) : { ...data.plans.find((item) => item._id === id), ...changes }
+      setData((current) => ({ ...current, plans: current.plans.map((item) => item._id === id ? plan : item) }))
+      notify('Learning plan updated.')
+      return true
+    } catch (requestError) { notify(requestError.response?.data?.message || 'Could not update plan.', 'error'); return false }
+  }, [data.plans, notify, source])
+
+  const deletePlan = useCallback(async (id) => {
+    try {
+      if (source === 'backend') await planApi.remove(id)
+      setData((current) => ({ ...current, plans: current.plans.filter((item) => item._id !== id), tasks: current.tasks.filter((task) => task.learningPlanId !== id) }))
+      notify('Learning plan deleted.')
+      return true
+    } catch (requestError) { notify(requestError.response?.data?.message || 'Could not delete plan.', 'error'); return false }
+  }, [notify, source])
+
+  const recordFeedback = useCallback(async (payload) => {
+    try {
+      const item = source === 'backend' ? await feedbackApi.create(payload) : { ...payload, _id: `local-feedback-${Date.now()}`, createdAt: new Date().toISOString() }
+      setData((current) => ({ ...current, feedback: [item, ...current.feedback] }))
+      notify(source === 'backend' ? 'Session feedback saved.' : 'Feedback saved to this local demo session.')
+      return true
+    } catch (requestError) { notify(requestError.response?.data?.message || 'Could not save feedback.', 'error'); return false }
+  }, [notify, source])
+
+  const memoryItems = useMemo(() => makeMemoryItems(data.memory, data.feedback), [data.feedback, data.memory])
+  const value = useMemo(() => ({ ...data, source, loading, error, toast, memoryItems, notify, refresh, persistTask, createTask, deleteTask, saveMemoryItem, removeMemoryItem, addMemoryItem, saveProfile, createPlan, updatePlan, deletePlan, recordFeedback, dismissToast: () => setToast(null) }), [data, source, loading, error, toast, memoryItems, notify, refresh, persistTask, createTask, deleteTask, saveMemoryItem, removeMemoryItem, addMemoryItem, saveProfile, createPlan, updatePlan, deletePlan, recordFeedback])
+
+  return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
+}
+
+export function useWorkspace() {
+  const value = useContext(WorkspaceContext)
+  if (!value) throw new Error('useWorkspace must be used within WorkspaceProvider.')
+  return value
+}

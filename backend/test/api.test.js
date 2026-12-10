@@ -1,0 +1,148 @@
+import test, { after, before } from 'node:test'
+import assert from 'node:assert/strict'
+import { createApp } from '../server.js'
+import { connectDatabase, disconnectDatabase, getDatabaseStatus } from '../config/db.js'
+import User from '../models/User.js'
+import LearningPlan from '../models/LearningPlan.js'
+import StudyTask from '../models/StudyTask.js'
+import AgentMemory from '../models/AgentMemory.js'
+import ChatSession from '../models/ChatSession.js'
+import Feedback from '../models/Feedback.js'
+import AgentActionLog from '../models/AgentActionLog.js'
+import SafetyEvent from '../models/SafetyEvent.js'
+
+let server
+let baseUrl
+let databaseConnected = false
+const createdUserIds = []
+
+before(async () => {
+  databaseConnected = await connectDatabase()
+  server = createApp().listen(0)
+  await new Promise((resolve) => server.once('listening', resolve))
+  baseUrl = `http://127.0.0.1:${server.address().port}/api`
+})
+
+after(async () => {
+  if (createdUserIds.length) {
+    const filter = { userId: { $in: createdUserIds } }
+    await Promise.all([
+      LearningPlan.deleteMany(filter), StudyTask.deleteMany(filter), AgentMemory.deleteMany(filter),
+      ChatSession.deleteMany(filter), Feedback.deleteMany(filter), AgentActionLog.deleteMany(filter), SafetyEvent.deleteMany(filter),
+    ])
+    await User.deleteMany({ _id: { $in: createdUserIds } })
+  }
+  if (server) await new Promise((resolve) => server.close(resolve))
+  await disconnectDatabase()
+})
+
+async function request(path, { method = 'GET', body, scopeId } = {}) {
+  const response = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers: {
+      ...(body ? { 'content-type': 'application/json' } : {}),
+      ...(scopeId ? { 'X-Demo-User-Id': scopeId } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  })
+  return { status: response.status, body: await response.json() }
+}
+
+test('health, demo initialization, CRUD, validation, and profile scoping', async (t) => {
+  const health = await request('/health')
+  assert.equal(health.status, 200)
+  assert.equal(health.body.backend.status, 'running')
+  assert.equal(health.body.application, 'PrepMate AI')
+  assert.equal(health.body.database.connected, databaseConnected)
+  const info = await request('/')
+  assert.equal(info.body.dataMode, 'demo-only')
+
+  if (!databaseConnected) {
+    t.diagnostic('MongoDB is unavailable; database-backed API checks were skipped.')
+    return
+  }
+
+  const seeded = await request('/demo/initialize', { method: 'POST', body: {} })
+  assert.equal(seeded.status, 200)
+  assert.equal(seeded.body.mode, 'demo')
+  assert.equal(seeded.body.data.tasks.length, 6)
+  const repeatedSeed = await request('/demo/initialize', { method: 'POST', body: {} })
+  assert.equal(String(repeatedSeed.body.data.user._id), String(seeded.body.data.user._id))
+  assert.equal(repeatedSeed.body.data.tasks.length, 6)
+  const seededScope = String(seeded.body.data.user._id)
+  const seededLogs = await request(`/agent-logs/${seededScope}`, { scopeId: seededScope })
+  const seededSafety = await request(`/safety-events/${seededScope}`, { scopeId: seededScope })
+  assert.ok(seededLogs.body.data.length >= 1)
+  assert.ok(seededSafety.body.data.length >= 1)
+
+  const invalidUser = await request('/users', { method: 'POST', body: { name: 'A', email: 'bad' } })
+  assert.equal(invalidUser.status, 400)
+  const firstUser = await request('/users', {
+    method: 'POST', body: { name: 'API Test User', email: `module3-${Date.now()}@example.test`, learningGoal: 'Synthetic API integration test' },
+  })
+  assert.equal(firstUser.status, 201)
+  const userId = String(firstUser.body.data._id)
+  createdUserIds.push(userId)
+  const badObjectId = await request('/users/not-an-object-id', { scopeId: userId })
+  assert.equal(badObjectId.status, 400)
+  const user = await request(`/users/${userId}`, { scopeId: userId })
+  assert.equal(user.body.data.name, 'API Test User')
+  const updatedUser = await request(`/users/${userId}`, { method: 'PUT', body: { name: 'Updated API Test User', dailyStudyGoal: 60 }, scopeId: userId })
+  assert.equal(updatedUser.body.data.dailyStudyGoal, 60)
+
+  const secondUser = await request('/users', { method: 'POST', body: { name: 'Second Demo User', email: `module3-second-${Date.now()}@example.test` } })
+  const secondUserId = String(secondUser.body.data._id)
+  createdUserIds.push(secondUserId)
+
+  const invalidPlan = await request('/plans', { method: 'POST', scopeId: userId, body: { userId, title: '', targetDate: 'not-a-date' } })
+  assert.equal(invalidPlan.status, 400)
+  const planResponse = await request('/plans', { method: 'POST', scopeId: userId, body: { userId, title: 'Integration Test Plan', targetRole: 'Developer', status: 'active' } })
+  assert.equal(planResponse.status, 201)
+  const planId = String(planResponse.body.data._id)
+  assert.equal((await request(`/plans/${secondUserId}`, { scopeId: userId })).status, 403)
+  assert.equal((await request(`/plans/${planId}`, { method: 'PUT', scopeId: secondUserId, body: { title: 'Cross profile edit' } })).status, 404)
+  const plans = await request(`/plans/${userId}`, { scopeId: userId })
+  assert.equal(plans.body.data.length, 1)
+  await request(`/plans/${planId}`, { method: 'PUT', scopeId: userId, body: { title: 'Updated Integration Plan', status: 'paused' } }).then((result) => assert.equal(result.body.data.status, 'paused'))
+
+  const invalidTask = await request('/tasks', { method: 'POST', scopeId: userId, body: { userId, learningPlanId: planId, title: 'Missing topic' } })
+  assert.equal(invalidTask.status, 400)
+  const taskResponse = await request('/tasks', { method: 'POST', scopeId: userId, body: { userId, learningPlanId: planId, title: 'Complete API task', topic: 'Testing', difficulty: 'Easy', estimatedDuration: 20 } })
+  assert.equal(taskResponse.status, 201)
+  const taskId = String(taskResponse.body.data._id)
+  const completion = await request(`/tasks/${taskId}/complete`, { method: 'PATCH', scopeId: userId })
+  assert.equal(completion.body.data.status, 'completed')
+  assert.ok(completion.body.data.completedAt)
+  const pending = await request(`/tasks/${taskId}`, { method: 'PUT', scopeId: userId, body: { status: 'pending' } })
+  assert.equal(pending.body.data.completedAt, null)
+  const secondTask = await request('/tasks', { method: 'POST', scopeId: userId, body: { userId, learningPlanId: planId, title: 'Cascade test task', topic: 'Testing' } })
+  const tasks = await request(`/tasks/${userId}`, { scopeId: userId })
+  assert.equal(tasks.body.data.length, 2)
+  assert.equal((await request(`/tasks/${taskId}`, { method: 'DELETE', scopeId: userId })).status, 200)
+
+  const memory = await request(`/memory/${userId}`, { scopeId: userId })
+  assert.equal(memory.status, 200)
+  const updatedMemory = await request(`/memory/${userId}`, { method: 'PUT', scopeId: userId, body: { learningGoal: 'Persisted test goal', strongTopics: ['Testing'], preferredLearningStyle: 'practice_first' } })
+  assert.equal(updatedMemory.body.data.learningGoal, 'Persisted test goal')
+
+  const sessionResponse = await request('/sessions', { method: 'POST', scopeId: userId, body: { userId, title: 'Test session', topicsCovered: ['Testing'], messages: [{ role: 'user', content: 'A synthetic test prompt' }] } })
+  assert.equal(sessionResponse.status, 201)
+  const sessionId = String(sessionResponse.body.data._id)
+  const sessionList = await request(`/sessions/${userId}`, { scopeId: userId })
+  assert.equal(sessionList.body.data.length, 1)
+  assert.equal((await request(`/sessions/details/${sessionId}`, { scopeId: userId })).body.data.title, 'Test session')
+  assert.equal((await request(`/sessions/${sessionId}`, { method: 'PUT', scopeId: userId, body: { status: 'completed' } })).body.data.status, 'completed')
+
+  const invalidFeedback = await request('/feedback', { method: 'POST', scopeId: userId, body: { userId, sessionId, rating: 8, usefulness: 4 } })
+  assert.equal(invalidFeedback.status, 400)
+  const feedback = await request('/feedback', { method: 'POST', scopeId: userId, body: { userId, sessionId, rating: 5, usefulness: 4, difficultTopics: ['Testing'], suggestions: 'Synthetic feedback.' } })
+  assert.equal(feedback.status, 201)
+  assert.equal((await request(`/feedback/${userId}`, { scopeId: userId })).body.data.length, 1)
+  assert.equal((await request(`/agent-logs/${userId}`, { scopeId: userId })).body.data.length, 0)
+  assert.equal((await request(`/safety-events/${userId}`, { scopeId: userId })).body.data.length, 0)
+  assert.equal((await request('/demo/reset', { method: 'POST', body: { confirmation: 'wrong' } })).status, 400)
+
+  assert.equal((await request(`/plans/${planId}`, { method: 'DELETE', scopeId: userId })).status, 200)
+  const afterCascade = await request(`/tasks/${userId}`, { scopeId: userId })
+  assert.equal(afterCascade.body.data.some((task) => String(task._id) === String(secondTask.body.data._id)), false)
+})
