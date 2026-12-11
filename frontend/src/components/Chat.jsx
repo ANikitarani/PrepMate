@@ -2,7 +2,7 @@ import { Bot, Send, Sparkles, UserRound } from 'lucide-react'
 
 export function ChatMessage({ message }) {
   const user = message.role === 'user'
-  return <div className={`flex items-start gap-3 ${user ? 'flex-row-reverse' : ''}`}><span className={`grid size-8 shrink-0 place-items-center rounded-xl ${user ? 'bg-slate-200 text-slate-600' : 'bg-indigo-100 text-indigo-700'}`}>{user ? <UserRound size={15} /> : <Bot size={16} />}</span><div className={`max-w-[82%] rounded-2xl px-4 py-3 text-[13px] leading-6 ${user ? 'rounded-tr-md bg-indigo-600 text-white' : 'rounded-tl-md border border-slate-200/80 bg-white text-slate-600 shadow-sm'}`}><p>{message.text}</p>{message.demo && <p className={`mt-2 flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wider ${user ? 'text-indigo-200' : 'text-indigo-500'}`}><Sparkles size={10} /> Demo response</p>}</div></div>
+  return <div className={`flex items-start gap-3 ${user ? 'flex-row-reverse' : ''}`}><span className={`grid size-8 shrink-0 place-items-center rounded-xl ${user ? 'bg-slate-200 text-slate-600' : 'bg-indigo-100 text-indigo-700'}`}>{user ? <UserRound size={15} /> : <Bot size={16} />}</span><div className={`max-w-[82%] rounded-2xl px-4 py-3 text-[13px] leading-6 ${user ? 'rounded-tr-md bg-indigo-600 text-white' : 'rounded-tl-md border border-slate-200/80 bg-white text-slate-600 shadow-sm'}`}><p>{message.text}</p>{message.demo && <p className={`mt-2 flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wider ${user ? 'text-indigo-200' : 'text-indigo-500'}`}><Sparkles size={10} /> PrepMate response</p>}</div></div>
 }
 
 export function ChatInput({ value, onChange, onSubmit, disabled }) {

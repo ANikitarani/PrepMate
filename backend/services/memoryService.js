@@ -20,14 +20,14 @@ function changedFieldNames(before, changes) {
   return Object.keys(changes).filter((key) => JSON.stringify(before?.[key] ?? null) !== JSON.stringify(changes[key] ?? null))
 }
 
-export async function updateAgentMemory({ userId, changes, source = 'user', summary }) {
+export async function updateAgentMemory({ userId, changes, source = 'user', summary, dataOrigin = 'user' }) {
   changes = scrubMemoryValue(changes)
   const before = await AgentMemory.findOne({ userId }).lean()
   const changedFields = changedFieldNames(before, changes)
   if (!changedFields.length) return before || AgentMemory.findOneAndUpdate({ userId }, { $setOnInsert: { userId, lastUpdatedAt: new Date() } }, { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true })
   const memory = await AgentMemory.findOneAndUpdate({ userId }, { $set: { ...changes, lastUpdatedAt: new Date() }, $setOnInsert: { userId } }, { upsert: true, returnDocument: 'after', runValidators: true, setDefaultsOnInsert: true })
   const safeSummary = scrubMemoryValue(summary || `${source === 'agent' ? 'Agent' : source === 'user' ? 'User' : 'Learning activity'} updated ${changedFields.join(', ')}.`)
-  await AgentMemoryEvent.create({ userId, operation: before ? 'updated' : 'created', source, changedFields, summary: safeSummary.slice(0, 300) })
+  await AgentMemoryEvent.create({ userId, operation: before ? 'updated' : 'created', source, dataOrigin, changedFields, summary: safeSummary.slice(0, 300) })
   return memory
 }
 

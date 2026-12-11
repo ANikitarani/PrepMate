@@ -9,7 +9,7 @@ import { requireDemoOwnedRecord, requireDemoUser, sendData } from '../services/r
 import { captureFeedbackMemory } from '../services/memoryService.js'
 import { analyzeFeedback } from '../services/feedbackService.js'
 import { buildLearningSnapshot } from '../services/sessionSnapshotService.js'
-import { recordSafetyEvent } from '../services/safetyService.js'
+import { recordAgentAction, recordSafetyEvent } from '../services/safetyService.js'
 
 const sessionWritable = ['title', 'messages', 'topicsCovered', 'status', 'tasksCompleted']
 const feedbackWritable = ['rating', 'usefulness', 'difficultTopics', 'difficultyLevel', 'suggestions']
@@ -53,6 +53,7 @@ export const createFeedback = asyncHandler(async (req, res) => {
   }
   const feedback = await Feedback.create(pick(req.body, ['userId', 'sessionId', ...feedbackWritable]))
   await captureFeedbackMemory(req.body.userId, feedback)
+  await recordAgentAction({ userId: req.demoUserId, action: 'recordSessionFeedback', toolName: 'recordFeedback', inputSummary: `Rating ${feedback.rating}/5; usefulness ${feedback.usefulness}/5; ${feedback.difficultTopics.length} difficult topic(s).`, decisionSummary: 'Stored feedback and passed its topic and difficulty signals to the learning memory.', resultSummary: 'Session feedback saved and learning memory updated.', status: 'completed' })
   return sendData(res, feedback, 201)
 })
 

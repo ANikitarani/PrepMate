@@ -1,6 +1,7 @@
 import dotenv from 'dotenv'
 import cors from 'cors'
 import express from 'express'
+import cookieParser from 'cookie-parser'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
 import { connectDatabase, disconnectDatabase } from './config/db.js'
@@ -21,9 +22,11 @@ export function createApp() {
       return callback(new ApiError(403, 'This origin is not allowed to access the API.'))
     },
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'X-Demo-User-Id'],
+    allowedHeaders: ['Content-Type', 'X-CSRF-Token'],
+    credentials: true,
   }))
   app.use(express.json({ limit: '100kb' }))
+  app.use(cookieParser())
   app.use('/api', apiRoutes)
   app.use(notFound)
   app.use(errorHandler)

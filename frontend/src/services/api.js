@@ -1,12 +1,11 @@
 import axios from 'axios'
 
-const api = axios.create({ baseURL: '/api', timeout: 10000, headers: { 'Content-Type': 'application/json' } })
+const api = axios.create({ baseURL: '/api', timeout: 10000, withCredentials: true, headers: { 'Content-Type': 'application/json' } })
 
-api.interceptors.request.use((config) => {
-  const demoUserId = typeof window !== 'undefined' ? window.sessionStorage.getItem('prepmate-demo-user-id') : null
-  if (demoUserId) config.headers['X-Demo-User-Id'] = demoUserId
-  return config
-})
+export function setCsrfToken(token = '') {
+  if (token) api.defaults.headers.common['X-CSRF-Token'] = token
+  else delete api.defaults.headers.common['X-CSRF-Token']
+}
 
 export async function getHealth() {
   const { data } = await api.get('/health')
@@ -16,22 +15,14 @@ export async function getHealth() {
 const unwrap = async (request) => (await request).data
 const dataOf = async (request) => (await request).data.data
 
-export const demoApi = {
-  initialize: () => dataOf(api.post('/demo/initialize')),
-  reset: async () => {
-    const result = await unwrap(api.post('/demo/reset', { confirmation: 'RESET_DEMO_DATA' }))
-    if (typeof window !== 'undefined') window.sessionStorage.removeItem('prepmate-demo-user-id')
-    return result
-  },
-  loadAdaptiveScenario: (userId) => dataOf(api.post('/demo/adaptive-scenario', { userId })),
+export const authApi = {
+  me: () => unwrap(api.get('/auth/me')),
+  login: (payload) => unwrap(api.post('/auth/login', payload)),
+  register: (payload) => unwrap(api.post('/auth/register', payload)),
+  logout: () => unwrap(api.post('/auth/logout')),
 }
 
 export const userApi = {
-  create: async (payload) => {
-    const user = await dataOf(api.post('/users', payload))
-    if (typeof window !== 'undefined') window.sessionStorage.setItem('prepmate-demo-user-id', user._id)
-    return user
-  },
   get: (id) => dataOf(api.get(`/users/${id}`)),
   update: (id, payload) => dataOf(api.put(`/users/${id}`, payload)),
 }
@@ -76,6 +67,10 @@ export const feedbackApi = {
 export const activityApi = {
   logs: (userId) => dataOf(api.get(`/agent-logs/${userId}`)),
   safetyEvents: (userId) => dataOf(api.get(`/safety-events/${userId}`)),
+}
+
+export const analyticsApi = {
+  get: (userId, days = 90) => dataOf(api.get(`/analytics/${userId}`, { params: { days } })),
 }
 
 export const agentApi = {

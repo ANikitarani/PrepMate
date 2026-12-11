@@ -11,6 +11,7 @@ const studyTaskSchema = new mongoose.Schema({
   estimatedDuration: { type: Number, min: 5, max: 600, default: 30 },
   status: { type: String, enum: ['pending', 'in_progress', 'completed'], default: 'pending', index: true },
   completedAt: { type: Date, default: null },
+  dataOrigin: { type: String, enum: ['user', 'synthetic_demo'], default: 'user', index: true },
 }, { timestamps: true })
 
 studyTaskSchema.index({ userId: 1, status: 1, createdAt: -1 })

@@ -8,6 +8,7 @@ const learningPlanSchema = new mongoose.Schema({
   startDate: { type: Date, default: Date.now },
   targetDate: { type: Date },
   status: { type: String, enum: ['active', 'paused', 'completed', 'archived'], default: 'active', index: true },
+  dataOrigin: { type: String, enum: ['user', 'synthetic_demo'], default: 'user', index: true },
 }, { timestamps: true })
 
 learningPlanSchema.index({ userId: 1, status: 1, targetDate: 1 })

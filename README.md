@@ -1,34 +1,65 @@
 # PrepMate AI
 
-PrepMate AI is a personal placement preparation sidekick for the Vlinder AI Agent Hackathon, Track 2. Modules 1–4 include a React dashboard, MongoDB-backed demo APIs, and an agent orchestrator that uses Ollama when a configured local model is available. The agent can clarify placement goals, invoke registered tools, and persist conversations and tool activity. If Ollama is unavailable, a small rule-based fallback handles explicitly supported actions and labels those replies as non-LLM output.
+PrepMate AI is a personal placement preparation sidekick for Vlinder’s AI Agent Hackathon, Track 2 — Sidekick. It combines a React workspace, MongoDB-backed profile data, an agent orchestrator, controlled tools, long-term memory, feedback adaptation, analytics, and safety logs.
 
-## Stack
+The Ollama model is optional. When it is unavailable or unconfigured, the backend uses a deterministic planner for supported actions and labels its response as fallback output. It does not present that output as an LLM result.
 
-- **Frontend:** React, Vite, JavaScript, Tailwind CSS, React Router, Axios, Lucide React, Recharts
-- **Backend:** Node.js, Express, Mongoose, MongoDB, dotenv, CORS, express-validator
-- **Local model runtime:** Ollama HTTP API (optional; no model is assumed to be installed)
+## Features
 
-## Structure
+- Clarifies placement goals when required profile details are missing.
+- Creates learning plans and tasks through a registered tool list.
+- Recommends pending tasks using available time, weak topics, completed work, and feedback.
+- Stores selected learning memory and feedback across conversations.
+- Captures session ratings, usefulness, difficult topics, explanation difficulty, and suggestions.
+- Adapts recommendation ranking and difficulty to recorded feedback.
+- Compares session snapshots and provides a clearly labelled synthetic five-session demo.
+- Shows task, topic, session, feedback, recommendation, and agent activity analytics from MongoDB records.
+- Requires server-checked confirmation values for destructive operations and records safety events.
+
+Synthetic fixture data is labelled in the UI and database. It is for demonstration and is not evidence of actual user progress. The app does not track time spent studying; analytics may sum estimated task durations and label that value as an estimate.
+
+## Stack and structure
+
+- **Frontend:** React 19, Vite, Tailwind CSS, React Router, Axios, Recharts, Lucide React
+- **Backend:** Node.js, Express, Mongoose, MongoDB, express-validator
+- **Optional local model:** Ollama HTTP API
 
 ```text
-frontend/             React application and API client
-backend/config/       MongoDB connection
-backend/controllers/  HTTP handlers
-backend/middleware/   Demo scope, validation, error handling
-backend/models/       Mongoose schemas
-backend/routes/       REST API routes
-backend/services/     Demo helpers and agent orchestration/tools
+frontend/             React app, pages, charts, API client
+backend/config/       MongoDB connection and index compatibility
+backend/controllers/  Scoped REST handlers
+backend/middleware/   Demo scope, validation, rate limiting, safe errors
+backend/models/       User, plan, task, memory, session, feedback, and audit schemas
+backend/routes/       REST API route groups
+backend/services/     Agent, memory, feedback, analytics, and safety services
 backend/test/         Node test runner suites
-README.md
+docs/                 Architecture, demo guide, video script, submission write-up
 ```
 
-## Prerequisites and install
+## Architecture
 
-- Node.js 20 or newer and npm
-- MongoDB, either local or a reachable hosted deployment
-- Ollama is optional; the backend does not assume that a model is installed.
+```mermaid
+flowchart LR
+  U[Candidate] --> R[React and Vite]
+  R -->|REST and demo profile scope| E[Express API]
+  E --> V[Validation and profile ownership checks]
+  V --> A[Agent orchestrator]
+  A --> P[Planner]
+  A --> T[Registered tool policy]
+  A --> M[Memory and feedback services]
+  A -. optional .-> O[Ollama]
+  E --> N[Analytics and activity services]
+  T --> D[(MongoDB)]
+  M --> D
+  N --> D
+  D --> E
+```
 
-From the project root:
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the actual request lifecycle, collections, permissions, and data boundaries.
+
+## Setup
+
+Requirements: Node.js 20+, npm, and a reachable MongoDB instance. Ollama and an installed model are optional.
 
 ```bash
 npm install
@@ -36,7 +67,7 @@ npm --prefix frontend install
 npm --prefix backend install
 ```
 
-Copy `backend/.env.example` to `backend/.env` and provide your MongoDB URI and an installed Ollama model if available:
+Copy `backend/.env.example` to `backend/.env` and set the database connection. Keep `.env` private and never commit it.
 
 ```env
 PORT=5000
@@ -48,76 +79,95 @@ OLLAMA_MODEL=
 OLLAMA_TIMEOUT_MS=30000
 ```
 
-Set `OLLAMA_MODEL` to a model installed locally. Run `ollama list` to see installed models. `GET /api/agent/status` checks the configured model against Ollama's `/api/tags`. If no model is configured, Ollama is offline, or the selected model is missing, the agent reports deterministic fallback mode. Never commit `backend/.env`.
+Start MongoDB before using data endpoints. The health endpoints respond when the database is offline, but MongoDB-backed APIs return `503`.
+
+### Ollama (optional)
+
+Check locally installed models with:
+
+```bash
+ollama list
+```
+
+Set `OLLAMA_MODEL` to an installed model name. `GET /api/agent/status` reports whether the configured model is available. No model is assumed to be installed.
 
 ## Run
 
-Run both apps from the project root with `npm run dev`, or separately:
+Run both services from the repository root:
 
 ```bash
-npm run dev:frontend
-npm run dev:backend
+npm run dev
 ```
 
-The frontend runs at `http://localhost:5173` and proxies `/api` to port `5000`. CORS allows the configured `CLIENT_URL` origin. The health endpoint remains available if MongoDB is offline; data APIs return `503` until the database is connected.
+Or run them separately:
+
+```bash
+npm run dev:backend
+npm run dev:frontend
+```
+
+The Vite app is at `http://localhost:5173`; Express is at `http://localhost:5000`. The workspace initializes a labelled demo profile in development mode.
+
+## Agent and data model
+
+The agent loads profile-scoped memory, recent conversations, plans, tasks, and feedback. Ollama returns structured JSON containing a short response, optional clarification, and calls to named tools. The server validates each call and executes only registered handlers; model output is never executed as code. If Ollama is unavailable, a deterministic planner handles supported intent patterns and labels the result as fallback output.
+
+Registered tools: `createLearningPlan`, `addStudyTask`, `updateTaskStatus`, `getUserProgress`, `retrieveUserMemory`, `saveUserMemory`, `recommendNextTask`, `recordFeedback`, `getSessionHistory`, and `generateProgressSummary`.
+
+Main collections:
+
+- `User`, `LearningPlan`, `StudyTask`
+- `ChatSession`, `Feedback`
+- `AgentMemory`, `AgentMemoryEvent`
+- `AgentActionLog`, `SafetyEvent`
+
+`AgentMemory` stores selected learning profile facts and concise feedback summaries, not every chat message. `Feedback` stores per-session ratings and preferences. Session, task, plan, feedback, and audit records include synthetic provenance where applicable.
 
 ## API overview
 
-- `GET /api` and `GET /api/health` provide API and backend/database status.
+All data routes are demo-only and require the `X-Demo-User-Id` scope header, except initialization and user creation. This header is not authentication.
+
+- Health: `GET /api`, `GET /api/health`
 - Users: `POST /api/users`, `GET/PUT /api/users/:id`
 - Plans: `POST /api/plans`, `GET /api/plans/:userId`, `PUT/DELETE /api/plans/:id`
 - Tasks: `POST /api/tasks`, `GET /api/tasks/:userId`, `PUT/DELETE /api/tasks/:id`, `PATCH /api/tasks/:id/complete`
-- Memory: `GET/PUT/DELETE /api/memory/:userId`, `GET /api/memory/:userId/search?q=...`, `GET /api/memory/:userId/history`, `GET /api/memory/:userId/summary`
+- Memory: `GET/PUT/DELETE /api/memory/:userId`, plus `/search`, `/history`, and `/summary`
 - Sessions: `POST /api/sessions`, `GET /api/sessions/:userId`, `GET /api/sessions/details/:sessionId`, `PUT /api/sessions/:id`
 - Feedback: `POST /api/feedback`, `GET /api/feedback/:userId`, `GET /api/feedback/:userId/analysis`
+- Analytics: `GET /api/analytics/:userId?days=7|30|90`
 - Activity and safety: `GET /api/agent-logs/:userId`, `GET /api/safety-events/:userId`
-- Agent: `GET /api/agent/status`, `GET /api/agent/recommendations/next`, `POST /api/agent/sessions`, `GET /api/agent/sessions/:userId`, `GET /api/agent/sessions/:sessionId/details`, `POST /api/agent/sessions/:sessionId/messages`
-- Demo data: `POST /api/demo/initialize`; `POST /api/demo/adaptive-scenario` with the scoped `userId` loads an explicitly labelled synthetic five-session scenario; `POST /api/demo/reset` requires `{ "confirmation": "RESET_DEMO_DATA" }`.
+- Agent: `GET /api/agent/status`, `GET /api/agent/recommendations/next`, conversation create/list/detail/message routes under `/api/agent/sessions`
+- Demo: `POST /api/demo/initialize`, `POST /api/demo/adaptive-scenario`, `POST /api/demo/reset`
 
-The frontend initializes the demo workspace, then loads its profile, plans, tasks, memory, session history, feedback, activity logs, and safety events through the API. If the API or database is unavailable, the workspace UI falls back to local synthetic demo data. The agent chat requires the backend and persists conversation messages in `ChatSession`.
+Destructive operations require these request values: `DELETE_STUDY_TASK`, `DELETE_LEARNING_PLAN`, `CLEAR_AGENT_MEMORY`, and `RESET_DEMO_DATA`. The backend checks the confirmation independently of the frontend dialog.
 
-## Module 4 agent lifecycle
+## Feedback, analytics, and synthetic demo
 
-`backend/services/agent/agentOrchestrator.js` loads the active profile, relevant memory, recent sessions, plans, and tasks; asks Ollama for a structured decision; validates selected tools; executes them with server-assigned user scope; and saves messages and action logs. Tool arguments are JSON only and are validated in `toolRegistry.js`; model output never runs as code. `contextBuilder.js` supplies bounded context, while `llmService.js` checks model availability, applies timeouts, parses structured output, and retries once only when the output JSON is malformed. The assistant page displays runtime mode, results, and backend-recorded execution stages.
+Feedback analysis counts repeated difficult topics, summarizes rating and usefulness, and observes preferred explanation difficulty. Recommendations prioritize difficult topics and shift toward harder or simpler tasks when feedback indicates that prior material was too easy or too difficult.
 
-The registered tools are `createLearningPlan`, `addStudyTask`, `updateTaskStatus`, `getUserProgress`, `retrieveUserMemory`, `saveUserMemory`, `recommendNextTask`, `recordFeedback`, `getSessionHistory`, and `generateProgressSummary`. Tool actions are recorded in `AgentActionLog`.
+Analytics uses MongoDB records: task totals, completion timestamps, topic completion, session snapshots, feedback, recommendations, action logs, memory events, and safety events. The weekly view counts completed tasks by recorded completion date. Estimated minutes are derived from task estimates and do not represent a time-tracking feature.
 
-## Module 5 plan and task workflow
+From **Session History**, choose **Load synthetic 5-session demo** to load a reproducible, clearly labelled scenario. It replaces only the profile’s prior synthetic sessions and their feedback. The dedicated Session 1 vs 5 page compares stored snapshots without generating improvement scores. See [docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md) for judge steps.
 
-The assistant planner receives the profile's role goal and skill/time settings, saved memory, recent feedback, completed topics, and current tasks. When enough information is available, it can create a learning plan and staged tasks through the registered tools. Missing target-role details trigger a clarification. The deterministic fallback generates explicitly labeled rule-based tasks from the role and saved focus topics; it avoids topics already marked complete and fits estimated task duration to the daily study window.
+## Safety and deployment limits
 
-The learning plan page also supports creating a plan from user-entered details, adding and editing task title, description, topic, priority, difficulty, duration and status, reopening completed work, and confirming task or plan deletion. Completion timestamps are stored on `StudyTask`. The next-task endpoint considers saved weak topics, recent difficult-topic feedback, completed topics, priority and available minutes, then returns an explanation. Dashboard and plan views refresh progress and the recommendation after task changes.
+The demo backend validates object IDs, exact tool inputs, registered permission names, profile ownership, and destructive confirmations. It redacts credential-like strings from audit summaries and rate-limits agent messages to 30 per profile and client IP per five-minute process window. Prompt-injection defenses reduce risk but cannot guarantee that untrusted content will never influence a model.
 
-## Module 6 long-term memory
+**This is not production authentication.** `X-Demo-User-Id` is a demo scope mechanism, and demo data APIs are disabled in production. Add real authentication, authorization, deployment rate limiting, and operational monitoring before handling real user accounts.
 
-`AgentMemory` stores the profile goal and level, strengths, weak and completed topics, preferences, feedback summaries, previous recommendations and concise learning observations. Feedback, completed-topic milestones and new recommendations update memory through controlled services; ordinary chat messages are not copied into permanent memory. `AgentMemoryEvent` records changed field names and concise update summaries. The Memory Center supports profile-scoped search, editing, selected-item removal with confirmation, full-memory clearing with backend confirmation, history, and a factual learning-history summary. Credential-like strings are redacted before memory writes. API queries are scoped to the active demo profile.
-
-All user data APIs are currently restricted to synthetic demo profiles while `DEMO_MODE` is enabled outside production. `X-Demo-User-Id` scopes requests and is not authentication. Production disables these demo APIs. Add real authentication and authorization before accessing real user data.
-
-## Module 7 feedback adaptation
-
-Session feedback records include a 1–5 rating, usefulness, difficult topics, explanation difficulty, and suggestions. `GET /api/feedback/:userId/analysis` summarizes topic repetition, rating/usefulness averages, preferred difficulty, recommendation usefulness, and task completion counts. Task recommendations prioritize topics repeatedly marked difficult and adjust task difficulty when feedback says explanations were too easy or too hard. New session records capture a learning snapshot so session comparisons use saved goal, weak topics, recommendation, plan, and task counts rather than an assumed growth score.
-
-The Session History page collects feedback and compares selected sessions from their saved records. “Load synthetic 5-session demo” explicitly replaces only prior synthetic history for that profile and seeds five clearly marked synthetic sessions and feedback entries. This is a reproducible demonstration; it does not claim actual user improvement. Ask the assistant for a new plan after loading it to see prior feedback influence task choices. Synthetic records have `dataOrigin: synthetic_demo`; ordinary sessions and feedback default to `user`.
-
-## Module 8 safety and audit
-
-Tool execution passes a server-side allowlist, validates the exact JSON field set and values, checks the registered permission policy, and verifies the profile is a demo user. Tool names and user scope are assigned or checked by the server; model output is never executed as code. Ollama receives system instructions that identify messages, memory, feedback, and stored text as untrusted data. Rejected tool calls and invalid or out-of-scope requests create profile-scoped safety events without recording raw request contents. Audit log summaries redact credential-like strings, email addresses, and URLs.
-
-Agent message requests are limited to 30 per profile and client IP per five-minute window in each backend process. Exceeding the limit returns HTTP 429 and records a safety event.
-
-Deleting a task requires `{ "confirmation": "DELETE_STUDY_TASK" }`; deleting a plan and its tasks requires `{ "confirmation": "DELETE_LEARNING_PLAN" }`; clearing memory requires `{ "confirmation": "CLEAR_AGENT_MEMORY" }`; resetting demo data requires `{ "confirmation": "RESET_DEMO_DATA" }`. Controllers enforce these values independently of frontend dialogs. Obsolete unique indexes on activity and safety event types are removed at database connection so repeated audit events can be recorded.
-
-The activity page shows action, tool, status, timestamp, validated fields, concise decision summary, and result; the safety section lists rejections and confirmation checks. The demo scope header is not authentication, so real-user deployment still requires an authentication and authorization layer.
-
-Modules 9–10 remain unimplemented.
-
-## Tests
-
-Run backend unit and integration tests with:
+## Verification
 
 ```bash
-npm --prefix backend test
+node backend/test/agent.test.js
+node backend/test/api.test.js
+npm --prefix frontend run build
 ```
 
-The API integration checks require MongoDB configured in `backend/.env`; Ollama is optional and the agent integration test exercises its labeled deterministic fallback.
+The API test skips database-backed assertions when MongoDB is unavailable and reports that condition. Do not count skipped database checks as live integration passes. Current test evidence and limitations are recorded in [docs/SUBMISSION.md](docs/SUBMISSION.md).
+
+## Hackathon documents
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Reproducible demo guide](docs/DEMO_GUIDE.md)
+- [Three-minute video script](docs/VIDEO_SCRIPT.md)
+- [Technical submission write-up](docs/SUBMISSION.md)

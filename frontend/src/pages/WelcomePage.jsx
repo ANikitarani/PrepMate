@@ -1,50 +1,26 @@
-import { ArrowRight, BrainCircuit, BriefcaseBusiness, CheckCircle2, CircleHelp, Code2, Sparkles } from 'lucide-react'
+import { ArrowRight, BookOpenCheck, BrainCircuit, ChartNoAxesCombined, LockKeyhole, MemoryStick, Sparkles, Target, Workflow } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { useBackendHealth } from '../hooks/useBackendHealth.js'
 
 const features = [
-  { icon: BrainCircuit, title: 'Practice with purpose', text: 'Build confidence through focused preparation for the roles you want.' },
-  { icon: BriefcaseBusiness, title: 'Get placement ready', text: 'Bring your interview, aptitude, and career prep into one place.' },
-  { icon: Code2, title: 'Grow at your pace', text: 'A personal workspace designed to help you make steady progress.' },
+  { icon: Target, title: 'Personalized Learning Plans', text: 'Turn your target role and available time into focused, practical milestones.' },
+  { icon: BrainCircuit, title: 'AI Study Assistant', text: 'Ask questions, get guidance, and create useful study actions in conversation.' },
+  { icon: MemoryStick, title: 'Long-Term Memory', text: 'Keep your goals, strengths, and learning preferences close at hand.' },
+  { icon: Workflow, title: 'Adaptive Learning', text: 'Use your feedback to adjust the topics and difficulty of recommendations.' },
+  { icon: ChartNoAxesCombined, title: 'Progress Analytics', text: 'Review saved tasks, session history, and topic progress over time.' },
+  { icon: LockKeyhole, title: 'Safe Agent Execution', text: 'Run validated, registered actions with ownership checks on the server.' },
 ]
 
+const steps = ['Create your account', 'Set your placement goal', 'Let the agent create your learning plan', 'Complete tasks and share feedback', 'Let the agent adapt to your progress']
+
 export default function WelcomePage() {
-  const backend = useBackendHealth()
-  const dot = backend.state === 'online' ? 'bg-emerald-500' : backend.state === 'offline' ? 'bg-rose-500' : 'bg-amber-400 animate-pulse'
-
-  return (
-    <div className="mx-auto max-w-7xl px-5 pb-16 pt-12 sm:px-8 sm:pt-20">
-      <section className="relative overflow-hidden rounded-[2rem] bg-[#111b3b] px-7 py-12 text-white shadow-2xl shadow-indigo-950/10 sm:px-14 sm:py-16 lg:px-20">
-        <div className="absolute -right-24 -top-36 size-96 rounded-full bg-indigo-500/20 blur-3xl" />
-        <div className="absolute -bottom-44 right-1/3 size-80 rounded-full bg-blue-400/10 blur-3xl" />
-        <div className="relative max-w-3xl">
-          <div className="mb-7 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-medium text-indigo-100"><Sparkles size={14} /> Your personal placement preparation agent</div>
-          <h1 className="text-4xl font-bold leading-tight tracking-tight sm:text-6xl">Your next opportunity<br className="hidden sm:block" /> starts with <span className="text-indigo-300">PrepMate.</span></h1>
-          <p className="mt-6 max-w-xl text-base leading-7 text-slate-300 sm:text-lg">Prepare with more clarity and confidence. PrepMate AI brings your placement journey into a focused space built around you.</p>
-          <div className="mt-9 flex flex-col gap-3 sm:flex-row">
-            <Link to="/dashboard" className="inline-flex items-center justify-center gap-2 rounded-xl bg-white px-5 py-3 font-semibold text-[#17213b] transition hover:bg-indigo-50">Explore your workspace <ArrowRight size={17} /></Link>
-            <a href="#how-it-helps" className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/20 px-5 py-3 font-semibold text-white transition hover:bg-white/10"><CircleHelp size={17} /> Learn more</a>
-          </div>
-        </div>
-        <div className="relative mt-12 flex items-center gap-2 text-sm text-slate-300">
-          <span className={`size-2 rounded-full ${dot}`} />
-          <span>{backend.message}</span>
-        </div>
-      </section>
-
-      <section id="how-it-helps" className="py-16 sm:py-20">
-        <div className="mb-9 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-          <div><p className="text-sm font-semibold uppercase tracking-[0.16em] text-indigo-600">A better way to get ready</p><h2 className="mt-2 text-3xl font-bold tracking-tight text-slate-900">Make every preparation count.</h2></div>
-          <p className="max-w-md text-sm leading-6 text-slate-500">A thoughtful starting point for the tools and guidance that will support your placement journey.</p>
-        </div>
-        <div className="grid gap-4 md:grid-cols-3">
-          {features.map(({ icon: Icon, title, text }) => <article key={title} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm shadow-slate-200/40"><span className="grid size-11 place-items-center rounded-xl bg-indigo-50 text-indigo-600"><Icon size={21} /></span><h3 className="mt-5 font-semibold text-slate-900">{title}</h3><p className="mt-2 text-sm leading-6 text-slate-500">{text}</p></article>)}
-        </div>
-      </section>
-      <section className="flex flex-col items-start justify-between gap-5 rounded-2xl border border-indigo-100 bg-indigo-50/70 p-6 sm:flex-row sm:items-center sm:p-8">
-        <div className="flex gap-4"><span className="mt-0.5 text-indigo-600"><CheckCircle2 size={22} /></span><div><h2 className="font-semibold text-slate-900">Your preparation, all in one place</h2><p className="mt-1 text-sm text-slate-600">Take a first look at the PrepMate workspace.</p></div></div>
-        <Link to="/dashboard" className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700">Open dashboard <ArrowRight size={16} /></Link>
-      </section>
-    </div>
-  )
+  return <div className="min-h-screen bg-white text-slate-800">
+    <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/90 backdrop-blur-xl"><nav className="mx-auto flex h-[72px] max-w-7xl items-center justify-between px-5 sm:px-8" aria-label="Main navigation"><Link to="/" className="flex items-center gap-2.5 font-bold tracking-tight text-slate-900"><span className="grid size-9 place-items-center rounded-xl bg-indigo-600 text-white"><Sparkles size={18} /></span>PrepMate <span className="-ml-2 text-indigo-600">AI</span></Link><div className="hidden items-center gap-7 text-sm font-medium text-slate-600 md:flex"><a href="#home" className="hover:text-indigo-600">Home</a><a href="#features" className="hover:text-indigo-600">Features</a><a href="#how-it-works" className="hover:text-indigo-600">How It Works</a><a href="#about" className="hover:text-indigo-600">About</a></div><div className="flex items-center gap-2"><Link to="/login" className="rounded-xl px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Login</Link><Link to="/register" className="rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-600/15 hover:bg-indigo-700">Get Started</Link></div></nav></header>
+    <main>
+      <section id="home" className="relative isolate overflow-hidden bg-[#111b36] text-white"><div className="absolute -right-24 -top-48 -z-10 size-[34rem] rounded-full bg-indigo-500/20 blur-3xl" /><div className="mx-auto grid max-w-7xl items-center gap-12 px-5 py-20 sm:px-8 sm:py-28 lg:grid-cols-[1.1fr_.9fr]"><div><div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-medium text-indigo-100"><Sparkles size={14} /> Your personal placement preparation agent</div><h1 className="mt-7 max-w-3xl text-4xl font-bold leading-[1.12] tracking-tight sm:text-6xl">Your Personal AI Placement Preparation Agent</h1><p className="mt-6 max-w-2xl text-base leading-8 text-slate-300 sm:text-lg">Prepare smarter for placements with an AI agent that understands your goals, creates personalized learning plans, remembers your progress and adapts to your feedback.</p><div className="mt-9 flex flex-wrap gap-3"><Link to="/register" className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-3.5 text-sm font-bold text-[#17213b] hover:bg-indigo-50">Get Started <ArrowRight size={17} /></Link><Link to="/login" className="rounded-xl border border-white/20 px-5 py-3.5 text-sm font-semibold text-white hover:bg-white/10">Login</Link></div></div><div className="rounded-3xl border border-white/10 bg-white/[.06] p-5 shadow-2xl shadow-slate-950/20 backdrop-blur sm:p-7"><div className="flex items-center justify-between border-b border-white/10 pb-5"><div><p className="text-xs font-medium text-indigo-200">YOUR PREPARATION</p><h2 className="mt-1 text-lg font-semibold">A clear path forward</h2></div><span className="grid size-11 place-items-center rounded-2xl bg-indigo-400/15 text-indigo-200"><BookOpenCheck size={22} /></span></div><div className="mt-5 space-y-3">{['Set your target role', 'Build a practical learning plan', 'Practice and track your progress'].map((item, index) => <div key={item} className="flex items-center gap-3 rounded-xl border border-white/[.08] bg-white/[.04] p-3.5"><span className="grid size-8 place-items-center rounded-lg bg-indigo-400/15 text-xs font-bold text-indigo-200">0{index + 1}</span><span className="text-sm text-slate-200">{item}</span><span className="ml-auto size-2 rounded-full bg-indigo-300" /></div>)}</div><p className="mt-5 text-xs leading-5 text-slate-400">Your own profile, goals, sessions, and learning data stay in your account.</p></div></div></section>
+      <section id="features" className="mx-auto max-w-7xl px-5 py-20 sm:px-8 sm:py-24"><div className="mx-auto max-w-2xl text-center"><p className="text-xs font-bold uppercase tracking-[.18em] text-indigo-600">Built around your goals</p><h2 className="mt-3 text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">Everything you need to prepare with purpose</h2><p className="mt-4 text-sm leading-7 text-slate-500">A connected workspace for planning, practice, memory, and reflection.</p></div><div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{features.map(({ icon: Icon, title, text }) => <article key={title} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg hover:shadow-slate-200/60"><span className="grid size-11 place-items-center rounded-xl bg-indigo-50 text-indigo-600"><Icon size={21} /></span><h3 className="mt-5 font-semibold text-slate-900">{title}</h3><p className="mt-2 text-sm leading-6 text-slate-500">{text}</p></article>)}</div></section>
+      <section id="how-it-works" className="bg-[#f6f7fb] px-5 py-20 sm:px-8 sm:py-24"><div className="mx-auto max-w-5xl"><div className="text-center"><p className="text-xs font-bold uppercase tracking-[.18em] text-indigo-600">How it works</p><h2 className="mt-3 text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">Small steps, steady progress</h2></div><ol className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">{steps.map((step, index) => <li key={step} className="rounded-2xl border border-slate-200 bg-white p-5"><span className="text-xs font-bold text-indigo-600">STEP 0{index + 1}</span><p className="mt-3 text-sm font-semibold leading-6 text-slate-800">{step}</p></li>)}</ol></div></section>
+      <section id="about" className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-6 px-5 py-16 sm:px-8 md:flex-row md:items-center"><div><p className="text-xs font-bold uppercase tracking-[.18em] text-indigo-600">About PrepMate AI</p><h2 className="mt-2 text-2xl font-bold text-slate-900">A thoughtful sidekick for your next opportunity.</h2><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">PrepMate connects personalized planning with real feedback, so your preparation can fit your goals and pace.</p></div><Link to="/register" className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white hover:bg-indigo-700">Create your account <ArrowRight size={16} /></Link></section>
+    </main>
+    <footer className="border-t border-slate-200 bg-[#111b36] text-white"><div className="mx-auto flex max-w-7xl flex-col gap-8 px-5 py-10 sm:px-8 md:flex-row md:items-center md:justify-between"><div><Link to="/" className="font-bold">PrepMate <span className="text-indigo-300">AI</span></Link><p className="mt-2 text-xs text-slate-400">Personal AI Placement Preparation Agent</p></div><div className="flex flex-wrap gap-x-6 gap-y-3 text-sm text-slate-300"><a href="#features" className="hover:text-white">Features</a><a href="#how-it-works" className="hover:text-white">How It Works</a><Link to="/login" className="hover:text-white">Login</Link><Link to="/register" className="hover:text-white">Register</Link></div><p className="text-xs text-slate-400">© {new Date().getFullYear()} PrepMate AI</p></div></footer>
+  </div>
 }

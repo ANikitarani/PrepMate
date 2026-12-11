@@ -1,27 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
-import { activities as localActivities, sessions as localSessions, tasks as localTasks } from '../data/demoData.js'
-import { activityApi, agentApi, demoApi, feedbackApi, memoryApi, planApi, sessionApi, taskApi, userApi } from '../services/api.js'
+import { activityApi, agentApi, analyticsApi, feedbackApi, memoryApi, planApi, sessionApi, taskApi, userApi } from '../services/api.js'
+import { useAuth } from './AuthContext.jsx'
 
 const WorkspaceContext = createContext(null)
 
-const localUser = { _id: null, name: 'Anika Rao', email: 'anika.rao@example.com', learningGoal: 'Software Engineer · Product teams', currentSkillLevel: 'intermediate', dailyStudyGoal: 90, isDemo: true }
-const localPlan = { _id: 'local-plan', title: 'Software Engineer placement preparation', targetRole: 'Software Engineer', status: 'active', description: 'A focused roadmap across technical fundamentals, communication, and interview practice.' }
-const localMemory = {
-  learningGoal: 'Targeting product-focused entry-level roles by March 2027.',
-  strongTopics: ['Behavioral interviews'], weakTopics: ['System design foundations'],
-  preferredLearningStyle: 'examples_first', completedTopics: ['Arrays', 'REST APIs'],
-  learningPreferences: ['Short worked examples before deeper explanations', '20–35 minute study blocks', 'Pause to check edge cases before coding.', 'Review system design fundamentals with a timed mock.'],
-}
-
-function fallbackData() {
+function emptyData(user = null) {
   return {
-    user: { ...localUser }, plans: [{ ...localPlan }], recommendation: null,
-    tasks: localTasks.map((task) => ({ ...task, _id: `local-task-${task.id}`, id: `local-task-${task.id}`, learningPlanId: localPlan._id, estimatedDuration: Number.parseInt(task.duration, 10), status: task.done ? 'completed' : 'pending' })),
-    memory: { ...localMemory, strongTopics: [...localMemory.strongTopics], weakTopics: [...localMemory.weakTopics], completedTopics: [...localMemory.completedTopics], learningPreferences: [...localMemory.learningPreferences] },
-    sessions: localSessions.map((session) => ({ ...session, _id: `local-session-${session.number}`, sessionNumber: session.number, topicsCovered: session.topics, tasksCompleted: session.completed, status: 'completed', createdAt: new Date(2026, 9, 12 + (session.number - 1) * 4).toISOString(), messages: [{ content: session.feedback }, { content: session.recommendation }] })),
-    feedback: [], memoryHistory: [],
-    activities: localActivities.map((activity) => ({ ...activity, _id: `local-log-${activity.id}`, toolName: activity.tool, resultSummary: activity.result, timestamp: new Date().toISOString(), status: activity.status === 'In review' ? 'in_review' : 'completed', dataOrigin: 'synthetic_demo' })),
-    safetyEvents: [],
+    user, plans: [], recommendation: null, analytics: null, tasks: [], memory: null,
+    sessions: [], feedback: [], memoryHistory: [], activities: [], safetyEvents: [],
   }
 }
 
@@ -50,10 +36,10 @@ function makeMemoryItems(memory, feedback = []) {
   return items
 }
 
-function normalizeData({ user, plans, tasks, memory, sessions, feedback, activities, safetyEvents, recommendation, memoryHistory, feedbackAnalysis }) {
+function normalizeData({ user, plans, tasks, memory, sessions, feedback, activities, safetyEvents, recommendation, memoryHistory, feedbackAnalysis, analytics }) {
   const feedbackBySession = new Map(feedback.map((item) => [String(item.sessionId), item]))
   return {
-    user, recommendation, memoryHistory, feedbackAnalysis,
+    user, recommendation, memoryHistory, feedbackAnalysis, analytics,
     plans,
     tasks: tasks.map((task) => ({ ...task, id: task._id, duration: `${task.estimatedDuration} min`, done: task.status === 'completed' })),
     memory,
@@ -69,8 +55,9 @@ function normalizeData({ user, plans, tasks, memory, sessions, feedback, activit
 }
 
 export function WorkspaceProvider({ children }) {
-  const [data, setData] = useState(() => fallbackData())
-  const [source, setSource] = useState('local-demo')
+  const { user: authUser, loading: authLoading } = useAuth()
+  const [data, setData] = useState(() => emptyData())
+  const [source] = useState('backend')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [toast, setToast] = useState(null)
@@ -82,15 +69,14 @@ export function WorkspaceProvider({ children }) {
   }, [])
 
   const loadRemote = useCallback(async (userId) => {
-    const [user, plans, tasks, sessions, feedback, activities, safetyEvents, feedbackAnalysis] = await Promise.all([
+    const [user, plans, tasks, sessions, feedback, activities, safetyEvents, feedbackAnalysis, analytics] = await Promise.all([
       userApi.get(userId), planApi.list(userId), taskApi.list(userId),
-      sessionApi.list(userId), feedbackApi.list(userId), activityApi.logs(userId), activityApi.safetyEvents(userId), feedbackApi.analysis(userId).catch(() => null),
+      sessionApi.list(userId), feedbackApi.list(userId), activityApi.logs(userId), activityApi.safetyEvents(userId), feedbackApi.analysis(userId).catch(() => null), analyticsApi.get(userId).catch(() => null),
     ])
     const recommendation = await agentApi.recommendation().catch(() => null)
     const [memory, memoryHistory] = await Promise.all([memoryApi.get(userId), memoryApi.history(userId).catch(() => [])])
-    const workspace = normalizeData({ user, plans, tasks, memory, sessions, feedback, activities, safetyEvents, recommendation, memoryHistory, feedbackAnalysis })
+    const workspace = normalizeData({ user, plans, tasks, memory, sessions, feedback, activities, safetyEvents, recommendation, memoryHistory, feedbackAnalysis, analytics })
     setData(workspace)
-    setSource('backend')
     return workspace
   }, [])
 
@@ -98,8 +84,8 @@ export function WorkspaceProvider({ children }) {
     if (source !== 'backend') return null
     try {
       const recommendation = await agentApi.recommendation()
-      const [memory, memoryHistory, feedbackAnalysis] = await Promise.all([memoryApi.get(data.user._id), memoryApi.history(data.user._id), feedbackApi.analysis(data.user._id).catch(() => null)])
-      setData((current) => ({ ...current, recommendation, memory, memoryHistory, feedbackAnalysis }))
+      const [memory, memoryHistory, feedbackAnalysis, analytics] = await Promise.all([memoryApi.get(data.user._id), memoryApi.history(data.user._id), feedbackApi.analysis(data.user._id).catch(() => null), analyticsApi.get(data.user._id).catch(() => null)])
+      setData((current) => ({ ...current, recommendation, memory, memoryHistory, feedbackAnalysis, analytics }))
       return recommendation
     } catch { return null }
   }, [data.user?._id, source])
@@ -111,20 +97,24 @@ export function WorkspaceProvider({ children }) {
   }, [data.user?._id, loadRemote, notify, source])
 
   const refresh = useCallback(async () => {
+    if (authLoading) return
     setLoading(true)
+    if (!authUser?._id) {
+      setData(emptyData())
+      setError('')
+      setLoading(false)
+      return
+    }
     try {
-      const seed = await demoApi.initialize()
-      window.sessionStorage.setItem('prepmate-demo-user-id', seed.user._id)
-      await loadRemote(seed.user._id)
+      await loadRemote(authUser._id)
       setError('')
     } catch (requestError) {
-      setData(fallbackData())
-      setSource('local-demo')
-      setError(requestError.response?.data?.message || 'Backend data is unavailable; showing local synthetic demo data.')
+      setData(emptyData(authUser))
+      setError(requestError.response?.data?.message || 'Your workspace could not be loaded.')
     } finally {
       setLoading(false)
     }
-  }, [loadRemote])
+  }, [authLoading, authUser, loadRemote])
 
   useEffect(() => { void refresh() }, [refresh])
 
@@ -173,7 +163,7 @@ export function WorkspaceProvider({ children }) {
   }, [notify, refreshRecommendation, source])
 
   const saveMemoryItem = useCallback(async (item, detail) => {
-    const current = data.memory || (source === 'backend' ? { learningGoal: '', strongTopics: [], weakTopics: [], completedTopics: [], learningPreferences: [], observations: [] } : { ...localMemory })
+    const current = data.memory || { learningGoal: '', strongTopics: [], weakTopics: [], completedTopics: [], learningPreferences: [], observations: [] }
     const updated = { ...current }
     if (item.memoryField === 'learningGoal' || item.memoryField === 'currentSkillLevel') updated[item.memoryField] = detail
     else if (item.memoryField === 'observations') {
@@ -196,7 +186,7 @@ export function WorkspaceProvider({ children }) {
   }, [data.memory, data.memoryHistory, data.user?._id, notify, source])
 
   const removeMemoryItem = useCallback(async (item) => {
-    const current = data.memory || (source === 'backend' ? { learningGoal: '', strongTopics: [], weakTopics: [], completedTopics: [], learningPreferences: [], observations: [] } : { ...localMemory })
+    const current = data.memory || { learningGoal: '', strongTopics: [], weakTopics: [], completedTopics: [], learningPreferences: [], observations: [] }
     const updated = { ...current }
     if (item.memoryField === 'learningGoal' || item.memoryField === 'currentSkillLevel') updated[item.memoryField] = ''
     else updated[item.memoryField] = (updated[item.memoryField] || []).filter((_value, index) => index !== item.index)
@@ -221,7 +211,7 @@ export function WorkspaceProvider({ children }) {
   }, [data.user?._id, notify, source])
 
   const addMemoryItem = useCallback(async () => {
-    const current = data.memory || (source === 'backend' ? { learningGoal: '', strongTopics: [], weakTopics: [], completedTopics: [], learningPreferences: [], observations: [] } : { ...localMemory })
+    const current = data.memory || { learningGoal: '', strongTopics: [], weakTopics: [], completedTopics: [], learningPreferences: [], observations: [] }
     const updated = { ...current, learningPreferences: [...(current.learningPreferences || []), 'Add a learning preference.'] }
     try {
       const saved = source === 'backend' ? await memoryApi.update(data.user._id, updated) : updated
@@ -279,21 +269,8 @@ export function WorkspaceProvider({ children }) {
     } catch (requestError) { notify(requestError.response?.data?.message || 'Could not save feedback.', 'error'); return false }
   }, [data.user?._id, loadRemote, notify, refreshRecommendation, source])
 
-  const loadAdaptiveScenario = useCallback(async () => {
-    if (source !== 'backend' || !data.user?._id) return false
-    try {
-      await demoApi.loadAdaptiveScenario(data.user._id)
-      await loadRemote(data.user._id)
-      notify('Loaded five synthetic sessions for the adaptation demo.')
-      return true
-    } catch (requestError) {
-      notify(requestError.response?.data?.message || 'Could not load the adaptation demo.', 'error')
-      return false
-    }
-  }, [data.user?._id, loadRemote, notify, source])
-
   const memoryItems = useMemo(() => makeMemoryItems(data.memory, data.feedback), [data.feedback, data.memory])
-  const value = useMemo(() => ({ ...data, source, loading, error, toast, memoryItems, notify, refresh, refreshWorkspaceData, refreshRecommendation, persistTask, createTask, deleteTask, saveMemoryItem, removeMemoryItem, addMemoryItem, clearMemory, saveProfile, createPlan, updatePlan, deletePlan, recordFeedback, loadAdaptiveScenario, dismissToast: () => setToast(null) }), [data, source, loading, error, toast, memoryItems, notify, refresh, refreshWorkspaceData, refreshRecommendation, persistTask, createTask, deleteTask, saveMemoryItem, removeMemoryItem, addMemoryItem, clearMemory, saveProfile, createPlan, updatePlan, deletePlan, recordFeedback, loadAdaptiveScenario])
+  const value = useMemo(() => ({ ...data, source, loading, error, toast, memoryItems, notify, refresh, refreshWorkspaceData, refreshRecommendation, persistTask, createTask, deleteTask, saveMemoryItem, removeMemoryItem, addMemoryItem, clearMemory, saveProfile, createPlan, updatePlan, deletePlan, recordFeedback, dismissToast: () => setToast(null) }), [data, source, loading, error, toast, memoryItems, notify, refresh, refreshWorkspaceData, refreshRecommendation, persistTask, createTask, deleteTask, saveMemoryItem, removeMemoryItem, addMemoryItem, clearMemory, saveProfile, createPlan, updatePlan, deletePlan, recordFeedback])
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
 }

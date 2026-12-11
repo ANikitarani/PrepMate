@@ -27,7 +27,7 @@ export const createUserRules = [
 ]
 
 export const updateUserRules = [
-  objectIdParam(), string('name', { min: 2, max: 100 }), body('email').optional().isEmail().normalizeEmail(),
+  objectIdParam(), string('name', { min: 2, max: 100 }),
   string('profileImage', { max: 2048 }), string('learningGoal', { max: 500 }),
   enumValue('currentSkillLevel', ['beginner', 'intermediate', 'advanced']),
   body('dailyStudyGoal').optional().isInt({ min: 15, max: 600 }).toInt(),

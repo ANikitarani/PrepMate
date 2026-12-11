@@ -4,7 +4,8 @@ import { buildAgentContext, toModelMessages } from './contextBuilder.js'
 import { createStatusTrace, safeConversation } from './agentStateService.js'
 import { checkOllama, requestFinalResponse } from './llmService.js'
 import { planAgentRequest } from './plannerService.js'
-import { executeTool, toolDefinitions, validateToolInput } from './toolRegistry.js'
+import { executeTool, normalizeToolArguments, repairToolArguments, toolDefinitions, validateToolInput } from './toolRegistry.js'
+import { logAgentEvent } from './agentLogger.js'
 import { recordAgentAction, recordSafetyEvent } from '../safetyService.js'
 
 function normalizeClarification(value) {
@@ -92,11 +93,87 @@ function fallbackDecision(message, context, state) {
 
 function safeSummary(value) { return String(value || '').replace(/https?:\/\/\S+|\b\S+@\S+\b/g, '[redacted]').slice(0, 1000) }
 
+function weakTopicFromMessage(message) {
+  const weakIn = message.match(/\b(?:weak|struggling|difficulty)\s+(?:in|at|with)\s+([a-z0-9+#.-]+(?:\s+[a-z0-9+#.-]+){0,2})/i)
+  const weakness = message.match(/\b([a-z0-9+#.-]+)\s+weakness\b/i)
+  return (weakIn?.[1] || weakness?.[1] || '').trim().replace(/[.!?,;:]+$/, '').slice(0, 100)
+}
+
+function profileUpdatesFromMessage(message) {
+  const target = message.match(/\b(?:targeting|target)\s+(.+?)\s+roles?\b/i)
+  const skill = message.match(/\b(?:current\s+[a-z0-9+#.-]+\s+level\s+is|I\s+am)\s+(beginner|intermediate|advanced)\b/i)
+  return {
+    ...(target ? { learningGoal: target[1].trim().slice(0, 500) } : {}),
+    ...(skill ? { currentSkillLevel: skill[1].toLowerCase() } : {}),
+  }
+}
+
+function completionTaskFromContext(message, context) {
+  if (!/\b(?:completed|finished|done)\b/i.test(message)) return null
+  const pending = (context.tasks || []).filter((task) => ['pending', 'in_progress'].includes(task.status))
+  const lower = message.toLowerCase()
+  const matches = pending.filter((task) => {
+    const title = String(task.title || '').toLowerCase()
+    const topic = String(task.topic || '').toLowerCase()
+    return (topic && lower.includes(topic)) || (title && lower.includes(title))
+  })
+  if (matches.length === 1) return matches[0]
+  if (pending.length === 1 && /\btoday(?:'s)?\s+(?:java\s+)?task\b/i.test(message)) return pending[0]
+  return null
+}
+
+function augmentIntentToolCalls(calls, message, context) {
+  const next = calls.map((call) => ({ ...call, arguments: call?.arguments }))
+  const weakTopic = weakTopicFromMessage(message)
+  const profileUpdates = profileUpdatesFromMessage(message)
+  if (weakTopic || Object.keys(profileUpdates).length) {
+    const memoryCall = next.find((call) => call.name === 'saveUserMemory')
+    let args = {}
+    if (memoryCall) {
+      try { args = validateToolInput('saveUserMemory', memoryCall.arguments) } catch { args = {} }
+    }
+    if (weakTopic) args.weakTopics = [...new Set([...(args.weakTopics || []), weakTopic])]
+    Object.assign(args, profileUpdates)
+    if (memoryCall) memoryCall.arguments = args
+    else next.push({ name: 'saveUserMemory', arguments: args })
+  }
+
+  const completionTask = completionTaskFromContext(message, context)
+  if (completionTask) {
+    const statusCall = next.find((call) => call.name === 'updateTaskStatus')
+    if (statusCall) {
+      let args = {}
+      try { args = validateToolInput('updateTaskStatus', statusCall.arguments) } catch { args = {} }
+      statusCall.arguments = { ...args, taskId: completionTask.id, status: 'completed' }
+    }
+    else next.push({ name: 'updateTaskStatus', arguments: { taskId: completionTask.id, status: 'completed' } })
+  }
+
+  if (weakTopic && /\b(?:update|adjust|revise|change)\b.*\b(?:plan|preparation)\b/i.test(message)) {
+    const activePlan = context.activePlans?.[0]
+    if (activePlan?._id && !next.some((call) => call.name === 'addStudyTask' && call.arguments?.topic === weakTopic)) {
+      next.push({
+        name: 'addStudyTask',
+        arguments: {
+          planId: String(activePlan._id),
+          title: `Practice ${weakTopic}`,
+          topic: weakTopic,
+          difficulty: context.profile?.currentSkillLevel === 'beginner' ? 'Easy' : context.profile?.currentSkillLevel === 'advanced' ? 'Hard' : 'Medium',
+          estimatedDuration: context.profile?.dailyStudyMinutes || 30,
+          priority: 'High',
+        },
+      })
+    }
+  }
+  return next.slice(0, 5)
+}
+
 async function logTool(userId, sessionId, name, args, status, summary) {
   await recordAgentAction({ userId, action: `${name}:${sessionId}:${new mongoose.Types.ObjectId()}`, toolName: name, inputSummary: `Validated fields: ${Object.keys(args || {}).join(', ') || 'none'}`, decisionSummary: `Selected ${name} from the registered tool list to address the current request.`, resultSummary: safeSummary(summary), status })
 }
 
 export async function runAgentMessage({ userId, sessionId, message }) {
+  logAgentEvent('agent.incoming_message', { sessionId, messageLength: message.length })
   const session = await ChatSession.findOne({ _id: sessionId, userId, agentEnabled: true })
   if (!session) throw Object.assign(new Error('Conversation session was not found for this profile.'), { statusCode: 404 })
   session.messages.push({ role: 'user', content: message })
@@ -106,42 +183,72 @@ export async function runAgentMessage({ userId, sessionId, message }) {
   trace.push('Understanding request')
   trace.push('Retrieving memory')
   const context = await buildAgentContext(userId, session)
+  await recordAgentAction({ userId, action: `retrieveAgentContext:${sessionId}:${new mongoose.Types.ObjectId()}`, toolName: 'retrieveUserMemory', inputSummary: 'Loaded current profile memory, recent session context, plans, tasks, and feedback.', decisionSummary: 'Retrieved profile-scoped context before planning the user request.', resultSummary: 'Context retrieval completed.', status: 'completed' }).catch(() => {})
   trace.push('Planning tasks')
   const modelMessages = toModelMessages(context, { ...session.toObject(), messages: session.messages.slice(0, -1) }, message)
   const modelResult = await planAgentRequest({ messages: modelMessages, tools: toolDefinitions, deterministicPlanner: () => fallbackDecision(message, context, state) })
   const mode = modelResult.mode
   let decision = modelResult.decision
+  logAgentEvent('agent.ollama_response', {
+    sessionId,
+    model: modelResult.model || null,
+    mode,
+    responseLength: typeof modelResult.rawResponse?.content === 'string' ? modelResult.rawResponse.content.length : 0,
+    toolCallCount: Array.isArray(modelResult.rawResponse?.tool_calls) ? modelResult.rawResponse.tool_calls.length : 0,
+  })
 
   decision = decision && typeof decision === 'object' ? decision : {}
   const clarification = normalizeClarification(decision.clarification)
-  const calls = Array.isArray(decision.toolCalls) ? decision.toolCalls.slice(0, 5) : []
+  const calls = augmentIntentToolCalls(Array.isArray(decision.toolCalls) ? decision.toolCalls : [], message, context)
   if (clarification) state.pendingClarification = clarification.field
   else if (!decision.toolCalls?.length) state.pendingClarification ||= ''
   state.lastExecutionMode = mode
   session.agentState = state
   trace.push('Selecting tools', `${calls.length} registered tool call(s)`)
+  logAgentEvent('agent.tool_selection', { sessionId, model: modelResult.model || null, tools: calls.map((call) => call?.name || 'unknown') })
 
   const outcomes = []
+  const executedCalls = []
   let createdPlanId = null
   for (const call of calls) {
     const name = typeof call?.name === 'string' ? call.name : ''
-    const args = call?.arguments && typeof call.arguments === 'object' && !Array.isArray(call.arguments) ? { ...call.arguments } : null
+    let args = null
     trace.push('Executing action', name || 'invalid tool request')
     try {
       if (!toolDefinitions.some((tool) => tool.name === name)) throw new Error('Requested tool is not registered.')
-      if (!args) throw new Error('Tool arguments must be a JSON object.')
+      args = normalizeToolArguments(name, call?.arguments)
+      logAgentEvent('agent.tool_arguments', {
+        sessionId,
+        tool: name,
+        fields: Object.keys(args),
+        argumentTypes: Object.fromEntries(Object.entries(args).map(([key, value]) => [key, Array.isArray(value) ? 'array' : typeof value])),
+      })
       // Tool identity and user scope are assigned by the server, never accepted from model arguments.
       if (name === 'addStudyTask' && !args.planId && createdPlanId) args.planId = createdPlanId
-      validateToolInput(name, args)
+      try {
+        args = validateToolInput(name, args)
+      } catch (validationError) {
+        const repaired = repairToolArguments(name, args)
+        const removedFields = Object.keys(args).filter((key) => !toolDefinitions.find((tool) => tool.name === name)?.parameters.properties[key])
+        if (!removedFields.length) throw validationError
+        args = repaired
+        logAgentEvent('agent.argument_repair', { sessionId, tool: name, removedFields })
+      }
+      logAgentEvent('agent.argument_validation', { sessionId, tool: name, valid: true })
       const toolContext = { userId, sessionId, createdPlanId }
+      logAgentEvent('agent.tool_execution_start', { sessionId, tool: name })
       const executed = await executeTool(name, args, toolContext)
       createdPlanId = toolContext.createdPlanId || createdPlanId
       outcomes.push({ tool: name, success: true, summary: executed.summary })
+      executedCalls.push({ name, arguments: args })
+      logAgentEvent('agent.tool_execution_result', { sessionId, tool: name, success: true, resultLength: executed.summary.length })
       await logTool(userId, sessionId, name, args, 'completed', executed.summary)
       trace.push('Saving progress', executed.summary)
     } catch (error) {
       const summary = safeSummary(error.message || 'Tool execution failed.')
       outcomes.push({ tool: name || 'unknown', success: false, summary })
+      executedCalls.push({ name: name || 'unknown', arguments: args || {} })
+      logAgentEvent('agent.tool_execution_result', { sessionId, tool: name || 'unknown', success: false, error: summary })
       await recordSafetyEvent({ userId, eventType: name ? 'tool_execution_rejected' : 'blocked_tool_call', description: `Rejected ${name || 'unknown'} tool request after server validation.` }).catch(() => {})
       if (name) await logTool(userId, sessionId, name, args || {}, 'failed', summary).catch(() => {})
     }
@@ -150,7 +257,7 @@ export async function runAgentMessage({ userId, sessionId, message }) {
   const successful = outcomes.filter((outcome) => outcome.success)
   let response = typeof decision.assistantMessage === 'string' ? decision.assistantMessage.trim().slice(0, 4000) : ''
   if (clarification) response = clarification.question
-  else if (successful.length && mode === 'ollama') response = await requestFinalResponse(modelMessages.slice(-8), successful).then((value) => value || successful.map((item) => item.summary).join(' '))
+  else if (outcomes.length && mode === 'ollama') response = await requestFinalResponse(modelMessages, executedCalls, outcomes).then((value) => value || outcomes.map((item) => item.summary).join(' '))
   else if (successful.length) response = `Ollama is unavailable; this is a deterministic result based on your saved profile and records. ${successful.map((item) => item.summary).join(' ')}`
   else if (outcomes.some((outcome) => !outcome.success)) response = `I couldn't complete that action: ${outcomes.filter((item) => !item.success).map((item) => item.summary).join(' ')}`
   else if (!response) response = mode === 'ollama' ? 'I could not form a useful response from that request. Could you add a little more detail?' : 'Ollama is unavailable, so I have not generated an AI response.'
@@ -160,6 +267,7 @@ export async function runAgentMessage({ userId, sessionId, message }) {
   if (outcomes.some((item) => item.success)) session.status = 'active'
   await session.save()
   await logTool(userId, sessionId, 'agentOrchestrator', { mode }, 'completed', response)
+  logAgentEvent('agent.final_answer', { sessionId, model: modelResult.model || null, mode, answerLength: response.length })
   trace.push('Completed', mode === 'ollama' ? 'Ollama response' : 'Deterministic fallback')
   return { conversation: safeConversation(session), response, mode, model: modelResult.model || null, ollama: modelResult.available ? { available: true, model: modelResult.model } : { available: false, reason: modelResult.reason }, clarification, outcomes, statuses: trace.events }
 }
@@ -169,4 +277,4 @@ export async function getAgentRuntimeStatus() {
   return { provider: ollama.available ? 'ollama' : 'deterministic-fallback', ollama }
 }
 
-export const __agentTesting = { fallbackDecision, normalizeClarification }
+export const __agentTesting = { fallbackDecision, normalizeClarification, augmentIntentToolCalls }

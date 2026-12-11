@@ -14,7 +14,7 @@ export function redactAuditText(value, maxLength = 1000) {
 }
 
 export async function recordSafetyEvent({ userId, eventType, description, status = 'open' }) {
-  if (!mongoose.isValidObjectId(userId) || !await User.exists({ _id: userId, isDemo: true })) return null
+  if (!mongoose.isValidObjectId(userId) || !await User.exists({ _id: userId, isDemo: { $ne: true } })) return null
   return SafetyEvent.create({ userId, eventType: redactAuditText(eventType, 100), description: redactAuditText(description, 1200), status })
 }
 
@@ -30,7 +30,7 @@ export async function authorizeToolExecution({ userId, definition }) {
     await recordSafetyEvent({ userId, eventType: 'blocked_tool_call', description: 'A tool request did not match a registered permission policy.' })
     throw new Error('Requested tool is not authorized by the server policy.')
   }
-  if (!mongoose.isValidObjectId(userId) || !await User.exists({ _id: userId, isDemo: true })) {
+  if (!mongoose.isValidObjectId(userId) || !await User.exists({ _id: userId, isDemo: { $ne: true } })) {
     await recordSafetyEvent({ userId, eventType: 'unauthorized_tool_access', description: `Rejected ${definition.name} because the active profile is not authorized.` })
     throw new Error('This profile is not authorized to execute the requested tool.')
   }

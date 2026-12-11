@@ -39,13 +39,15 @@ export async function initializeDemoWorkspace() {
     userId: user._id, title: 'Software Engineer placement preparation',
     description: 'A focused roadmap across technical fundamentals, communication, and interview practice.',
     targetRole: 'Software Engineer', startDate: new Date('2026-11-01T00:00:00.000Z'),
-    targetDate: new Date('2027-03-01T00:00:00.000Z'), status: 'active',
+    targetDate: new Date('2027-03-01T00:00:00.000Z'), status: 'active', dataOrigin: 'synthetic_demo',
   })
+  await LearningPlan.updateOne({ _id: plan._id }, { $set: { dataOrigin: 'synthetic_demo' } })
 
-  await Promise.all(taskSeed.map(([title, description, topic, difficulty, priority, estimatedDuration, status]) => upsert(
+  const seededTasks = await Promise.all(taskSeed.map(([title, description, topic, difficulty, priority, estimatedDuration, status]) => upsert(
     StudyTask, { userId: user._id, learningPlanId: plan._id, title },
-    { userId: user._id, learningPlanId: plan._id, title, description, topic, difficulty, priority, estimatedDuration, status, completedAt: status === 'completed' ? new Date('2026-11-08T12:00:00.000Z') : null },
+    { userId: user._id, learningPlanId: plan._id, title, description, topic, difficulty, priority, estimatedDuration, status, dataOrigin: 'synthetic_demo', completedAt: status === 'completed' ? new Date('2026-11-08T12:00:00.000Z') : null },
   )))
+  await StudyTask.updateMany({ _id: { $in: seededTasks.map((item) => item._id) } }, { $set: { dataOrigin: 'synthetic_demo' } })
 
   const latestMemoryClear = await AgentMemoryEvent.findOne({ userId: user._id, operation: 'deleted' }).sort({ createdAt: -1 }).lean()
   const memory = latestMemoryClear
@@ -57,7 +59,7 @@ export async function initializeDemoWorkspace() {
     learningPreferences: ['Short worked examples before deeper explanations', '20–35 minute study blocks'],
   })
   if (!latestMemoryClear) await upsert(AgentMemoryEvent, { userId: user._id, operation: 'created', summary: 'Initialized the synthetic demo learning memory.' }, {
-    userId: user._id, operation: 'created', source: 'demo', changedFields: ['learningGoal', 'currentSkillLevel', 'strongTopics', 'weakTopics', 'learningPreferences'], summary: 'Initialized the synthetic demo learning memory.',
+    userId: user._id, operation: 'created', source: 'demo', dataOrigin: 'synthetic_demo', changedFields: ['learningGoal', 'currentSkillLevel', 'strongTopics', 'weakTopics', 'learningPreferences'], summary: 'Initialized the synthetic demo learning memory.',
   })
 
   const createdSessions = await Promise.all(sessionSeed.map(async ([topicOne, topicTwo, feedbackText, recommendation, completed]) => upsert(
@@ -142,7 +144,7 @@ export async function loadAdaptiveDemoScenario(userId) {
   const memory = await updateAgentMemory({ userId, changes: {
     previousFeedback: [...actualEntries, ...syntheticMemory].slice(-20),
     weakTopics: [...new Set([...(actualMemory?.weakTopics || []), ...difficultTopics])].slice(-30),
-  }, source: 'feedback', summary: 'Loaded explicitly labelled synthetic five-session feedback for the adaptation demo.' })
+  }, source: 'feedback', dataOrigin: 'synthetic_demo', summary: 'Loaded explicitly labelled synthetic five-session feedback for the adaptation demo.' })
   return { user, sessions: created.map((item) => item.session), feedback: created.map((item) => item.feedback), memory, label: 'Synthetic five-session adaptation scenario' }
 }
 

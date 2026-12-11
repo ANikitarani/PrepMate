@@ -65,7 +65,7 @@ export function chooseNextTask(allTasks, { weakTopics = [], completedTopics = []
 }
 
 export const toolDefinitions = [
-  { name: 'createLearningPlan', description: 'Create a new learning plan for the current demo profile.', permission: 'write:plans', input: '{title, description?, targetRole?, targetDate?}' },
+  { name: 'createLearningPlan', description: 'Create a new learning plan for the authenticated profile.', permission: 'write:plans', input: '{title, description?, targetRole?, targetDate?}' },
   { name: 'addStudyTask', description: 'Add a study task to an existing or newly created learning plan.', permission: 'write:tasks', input: '{title, topic, planId?, description?, difficulty?, priority?, estimatedDuration?}' },
   { name: 'updateTaskStatus', description: 'Change a task to pending, in_progress, or completed.', permission: 'write:tasks', input: '{taskId, status}' },
   { name: 'getUserProgress', description: 'Read counts of the current profile tasks and plans.', permission: 'read:progress', input: '{}' },
@@ -77,8 +77,119 @@ export const toolDefinitions = [
   { name: 'generateProgressSummary', description: 'Summarize current plan and task progress from MongoDB records.', permission: 'read:progress', input: '{}' },
 ]
 
-export function validateToolInput(name, input = {}) {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Tool arguments must be a JSON object.')
+export const toolInputSchemas = {
+  createLearningPlan: {
+    type: 'object',
+    properties: {
+      title: { type: 'string', minLength: 2, maxLength: 160 },
+      description: { type: 'string', maxLength: 1200 },
+      targetRole: { type: 'string', maxLength: 120 },
+      targetDate: { type: 'string', format: 'date-time' },
+    },
+    required: ['title'],
+    additionalProperties: false,
+  },
+  addStudyTask: {
+    type: 'object',
+    properties: {
+      title: { type: 'string', minLength: 2, maxLength: 180 },
+      topic: { type: 'string', minLength: 1, maxLength: 100 },
+      planId: { type: 'string' },
+      description: { type: 'string', maxLength: 1200 },
+      difficulty: { type: 'string', enum: ['Easy', 'Medium', 'Hard'] },
+      priority: { type: 'string', enum: ['Low', 'Medium', 'High'] },
+      estimatedDuration: { type: 'integer', minimum: 5, maximum: 600 },
+    },
+    required: ['title', 'topic'],
+    additionalProperties: false,
+  },
+  updateTaskStatus: {
+    type: 'object',
+    properties: {
+      taskId: { type: 'string' },
+      status: { type: 'string', enum: ['pending', 'in_progress', 'completed'] },
+    },
+    required: ['taskId', 'status'],
+    additionalProperties: false,
+  },
+  getUserProgress: { type: 'object', properties: {}, required: [], additionalProperties: false },
+  retrieveUserMemory: { type: 'object', properties: {}, required: [], additionalProperties: false },
+  saveUserMemory: {
+    type: 'object',
+    properties: {
+      learningGoal: { type: 'string', maxLength: 500 },
+      currentSkillLevel: { type: 'string', enum: ['beginner', 'intermediate', 'advanced'] },
+      strongTopics: { type: 'array', items: { type: 'string', maxLength: 100 }, maxItems: 20 },
+      weakTopics: { type: 'array', items: { type: 'string', maxLength: 100 }, maxItems: 20 },
+      completedTopics: { type: 'array', items: { type: 'string', maxLength: 100 }, maxItems: 20 },
+      learningPreferences: { type: 'array', items: { type: 'string', maxLength: 300 }, maxItems: 20 },
+      preferredLearningStyle: { type: 'string', enum: ['examples_first', 'visual', 'reading', 'practice_first', 'mixed'] },
+      observations: {
+        type: 'array',
+        maxItems: 20,
+        items: {
+          type: 'object',
+          properties: {
+            topic: { type: 'string', maxLength: 100 },
+            observation: { type: 'string', minLength: 1, maxLength: 500 },
+          },
+          required: ['observation'],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: [],
+    additionalProperties: false,
+  },
+  recommendNextTask: {
+    type: 'object',
+    properties: { maxMinutes: { type: 'integer', minimum: 5, maximum: 600 } },
+    required: [],
+    additionalProperties: false,
+  },
+  recordFeedback: {
+    type: 'object',
+    properties: {
+      rating: { type: 'integer', minimum: 1, maximum: 5 },
+      usefulness: { type: 'integer', minimum: 1, maximum: 5 },
+      difficultTopics: { type: 'array', items: { type: 'string', maxLength: 100 }, maxItems: 20 },
+      difficultyLevel: { type: 'string', enum: ['too_easy', 'about_right', 'too_hard'] },
+      suggestions: { type: 'string', maxLength: 1200 },
+    },
+    required: ['rating', 'usefulness'],
+    additionalProperties: false,
+  },
+  getSessionHistory: {
+    type: 'object',
+    properties: { limit: { type: 'integer', minimum: 1, maximum: 20 } },
+    required: [],
+    additionalProperties: false,
+  },
+  generateProgressSummary: { type: 'object', properties: {}, required: [], additionalProperties: false },
+}
+
+for (const tool of toolDefinitions) tool.parameters = toolInputSchemas[tool.name]
+
+export function normalizeToolArguments(name, rawInput) {
+  if (!toolInputSchemas[name]) throw new Error('Requested tool is not registered.')
+  const schema = toolInputSchemas[name]
+  if (rawInput === undefined || rawInput === null || rawInput === '') {
+    if (schema.required.length) throw new Error(`Missing required tool arguments: ${schema.required.join(', ')}.`)
+    return {}
+  }
+  if (typeof rawInput === 'string') {
+    let parsed
+    try { parsed = JSON.parse(rawInput) } catch { throw new Error('Tool arguments contain invalid JSON.') }
+    return normalizeToolArguments(name, parsed)
+  }
+  if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
+    throw new Error('Tool arguments must be a JSON object.')
+  }
+  return { ...rawInput }
+}
+
+export function validateToolInput(name, rawInput = {}) {
+  const input = normalizeToolArguments(name, rawInput)
   // Per-tool handlers below enforce every consumed field; reject any unrecognized fields at the boundary.
   const fieldSets = {
     createLearningPlan: ['title', 'description', 'targetRole', 'targetDate'],
@@ -103,8 +214,19 @@ export function validateToolInput(name, input = {}) {
   return input
 }
 
+export function repairToolArguments(name, rawInput) {
+  const input = normalizeToolArguments(name, rawInput)
+  const schema = toolInputSchemas[name]
+  const repaired = {}
+  for (const [key, value] of Object.entries(input)) {
+    if (schema.properties[key]) repaired[key] = value
+  }
+  return validateToolInput(name, repaired)
+}
+
 export async function executeTool(name, rawInput, context) {
-  validateToolInput(name, rawInput)
+  const input = validateToolInput(name, rawInput)
+  rawInput = input
   const definition = toolDefinitions.find((tool) => tool.name === name)
   await authorizeToolExecution({ userId: context.userId, definition })
   const { userId, sessionId } = context
@@ -155,7 +277,7 @@ export async function executeTool(name, rawInput, context) {
       if (!Object.keys(update).length) throw new Error('At least one memory field is required.')
       const memory = await updateAgentMemory({ userId, changes: update, source: 'agent', summary: 'Agent saved learning profile details.' })
       const profileUpdate = Object.fromEntries(['learningGoal', 'currentSkillLevel'].filter((field) => update[field] !== undefined).map((field) => [field, memory[field]]))
-      if (Object.keys(profileUpdate).length) await User.updateOne({ _id: userId, isDemo: true }, { $set: profileUpdate })
+      if (Object.keys(profileUpdate).length)       await User.updateOne({ _id: userId, isDemo: { $ne: true } }, { $set: profileUpdate })
       return result(memory, 'Saved the relevant learning memory.')
     }
     case 'recommendNextTask': {

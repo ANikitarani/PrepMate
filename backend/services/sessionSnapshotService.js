@@ -5,7 +5,7 @@ import StudyTask from '../models/StudyTask.js'
 
 export async function buildLearningSnapshot(userId) {
   const [user, memory, plan, completedTaskCount, totalTaskCount] = await Promise.all([
-    User.findOne({ _id: userId, isDemo: true }).select('learningGoal currentSkillLevel').lean(),
+    User.findOne({ _id: userId, isDemo: { $ne: true } }).select('learningGoal currentSkillLevel').lean(),
     AgentMemory.findOne({ userId }).select('learningGoal currentSkillLevel weakTopics previousRecommendations').lean(),
     LearningPlan.findOne({ userId, status: 'active' }).sort({ updatedAt: -1 }).select('title').lean(),
     StudyTask.countDocuments({ userId, status: 'completed' }),
